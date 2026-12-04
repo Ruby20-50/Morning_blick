@@ -25,6 +25,14 @@
     .card ul { margin: 0; padding-left: 18px; }
     .card li + li { margin-top: 6px; }
     .empty { color: #999; font-style: italic; margin: 0; }
+    /* Emails: provisional full-width row under the four cards. */
+    .emails { margin-top: 16px; }
+    .emails ul { list-style: none; padding-left: 0; }
+    .email-sender, .email-subject, .email-snippet { display: block; overflow-wrap: anywhere; }
+    .email-snippet { color: #666; font-size: 0.875rem; }
+    .is-unread .email-sender, .is-unread .email-subject { font-weight: 600; }
+    .unread-dot { color: #1a73e8; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     form { display: flex; gap: 8px; margin-top: 20px; }
     input[type="text"] {
       flex: 1; padding: 12px 14px; font: inherit; border: 1px solid #ccc; border-radius: 10px; background: #fff;
@@ -76,6 +84,18 @@
       {%- endif -%}
     {%- endcall %}
   </div>
+
+  {# Plain text only: no links until the email detail page exists. #}
+  {% call(item) card("emails", "Emails", briefing.emails, "No new emails in the last 24 hours") -%}
+    <div class="{{ 'is-unread' if item.unread else 'is-read' }}">
+      <span class="email-sender">
+        {%- if item.unread %}<span class="unread-dot" aria-hidden="true">● </span><span class="visually-hidden">Unread: </span>{% endif -%}
+        {{ item.sender -}}
+      </span>
+      <span class="email-subject">{{ item.subject }}</span>
+      {%- if item.snippet %}<span class="email-snippet">{{ item.snippet }}</span>{% endif %}
+    </div>
+  {%- endcall %}
 
   <form action="/ask" method="post">
     <input type="text" name="question" placeholder="Ask your assistant" aria-label="Ask your assistant" required>

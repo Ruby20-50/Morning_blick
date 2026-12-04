@@ -7,6 +7,7 @@ import httpx2
 import pytest
 import requests
 
+from app.config import get_settings
 from app.services import cache, http
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -36,6 +37,15 @@ def no_nylas_network(monkeypatch):
         raise requests.ConnectionError("network access is disabled in tests")
 
     monkeypatch.setattr(requests, "request", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_database_url(monkeypatch):
+    """Tests never use a real database: DATABASE_URL (e.g. from .env) is removed."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture(autouse=True)

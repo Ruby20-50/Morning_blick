@@ -56,9 +56,21 @@ class ScheduleSection(_Section):
     items: list[ScheduleItem] = Field(default_factory=list)
 
 
+class EmailItem(BaseModel):
+    sender: str  # display name, else address (already truncated)
+    subject: str
+    snippet: str = ""
+    unread: bool = False
+
+
+class EmailSection(_Section):
+    items: list[EmailItem] = Field(default_factory=list)
+
+
 class Briefing(BaseModel):
     date: DateSection
     weather: WeatherSection
     transport: TransportSection
     news: NewsSection
     schedule: ScheduleSection
+    emails: EmailSection

@@ -95,7 +95,7 @@ def test_timeout_makes_section_unavailable(caplog):
     with caplog.at_level(logging.WARNING):
         result = briefing.build_briefing(SETTINGS, client=mock_client(handler))
     assert result.transport.status == "unavailable"
-    assert "briefing provider transport failed: ConnectTimeout" in caplog.text
+    assert "briefing provider failed: provider=transport error=ConnectTimeout status=- elapsed=" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -142,3 +142,14 @@ def test_cache_keeps_requests_under_rate_limit():
     for _ in range(150):  # e.g. 150 page loads within one minute
         vbb.get_transport_section(client, SETTINGS)
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("status", [429, 404])
+def test_http_error_logs_status_but_no_response_text(caplog, status):
+    payload = {"error": True, "msg": "SECRET-RESPONSE-TEXT"}
+    with caplog.at_level(logging.WARNING, logger="app.services.briefing"):
+        result = briefing.build_briefing(SETTINGS, client=mock_client(vbb_handler(payload, status=status)))
+    assert result.transport.status == "unavailable"
+    assert f"briefing provider failed: provider=transport error=HTTPStatusError status={status} elapsed=" in caplog.text
+    for leaked in ["SECRET-RESPONSE-TEXT", "v6.vbb.transport.rest", "900100003", "departures"]:
+        assert leaked not in caplog.text

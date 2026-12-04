@@ -102,7 +102,7 @@ def test_topstories_timeout_makes_section_unavailable(caplog):
     with caplog.at_level(logging.WARNING):
         result = briefing.build_briefing(SETTINGS, client=mock_client(handler))
     assert result.news.status == "unavailable"
-    assert "briefing provider news failed: ReadTimeout" in caplog.text
+    assert "briefing provider failed: provider=news error=ReadTimeout status=- elapsed=" in caplog.text
 
 
 def test_single_item_timeout_is_skipped(caplog):

@@ -4,10 +4,14 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse, RedirectResponse
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import Settings, get_settings
+from app.database.crud import mark_processed
+from app.database.session import get_sessionmaker
 from app.schemas.nylas_email_schema import EmailObject, EmailRequest
 from app.schemas.nylas_webhook_schema import WebhookEvent
 from app.services import nylas_service, nylas_webhook
@@ -69,6 +73,24 @@ def send_email(
         raise HTTPException(status_code=500, detail="Could not send email")
 
 
+def record_notification(event: WebhookEvent) -> bool:
+    """Store the notification (ids and type only). False if it was already stored.
+
+    A database error is logged (type only) and treated as a new notification.
+    """
+    message_id = None
+    if event.type == "message.created":
+        obj = event.data.get("object")
+        if isinstance(obj, dict) and isinstance(obj.get("id"), str):
+            message_id = obj["id"]
+    try:
+        with get_sessionmaker()() as db:
+            return mark_processed(db, event.id, event_type=event.type, message_id=message_id)
+    except SQLAlchemyError as exc:
+        logger.warning("Could not record webhook notification %s: %s", event.id, type(exc).__name__)
+        return True
+
+
 @router.get("/events", response_class=PlainTextResponse)
 def webhook_challenge(challenge: str = Query(...)) -> PlainTextResponse:
     # Nylas verifies a new webhook URL by expecting the challenge echoed back.
@@ -92,6 +114,11 @@ async def webhook_event(request: Request, settings: Settings = Depends(get_setti
     except ValidationError:
         # Signed by Nylas but not the shape we expect: return 200 so Nylas doesn't retry.
         logger.warning("Ignoring signed webhook with a malformed payload")
+        return {"status": "ok"}
+
+    # Nylas retries deliveries, so the same notification id can arrive more than once.
+    if settings.database_url and not await run_in_threadpool(record_notification, event):
+        logger.info("Ignoring duplicate webhook notification %s", event.id)
         return {"status": "ok"}
 
     if event.type == "message.created":

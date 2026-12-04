@@ -115,7 +115,7 @@ def test_timeout_makes_section_unavailable_without_logging_details(fake_client, 
     with caplog.at_level(logging.DEBUG):
         result = briefing.build_briefing(SETTINGS, client=mock_client(lambda r: httpx2.Response(404)), grant_id=GRANT)
     assert result.schedule.status == "unavailable"
-    assert "briefing provider schedule failed: NylasSdkTimeoutError" in caplog.text
+    assert "briefing provider failed: provider=schedule error=NylasSdkTimeoutError status=- elapsed=" in caplog.text
     assert "grant-test" not in caplog.text
 
 

@@ -90,7 +90,7 @@ def test_timeout_makes_section_unavailable_and_logs_without_details(caplog):
         result = briefing.build_briefing(SETTINGS, client=mock_client(handler))
 
     assert result.weather.status == "unavailable"
-    assert "briefing provider weather failed: ReadTimeout" in caplog.text
+    assert "briefing provider failed: provider=weather error=ReadTimeout status=- elapsed=" in caplog.text
     assert "52.52" not in caplog.text
     assert "open-meteo" not in caplog.text
     # The rest of the page is unaffected.

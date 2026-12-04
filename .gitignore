@@ -35,3 +35,6 @@ wheels/
 *.egg-info/
 build/*.zip
 docs/cloudflared-config.yml
+cloudflared-linux-amd64.deb
+.claude/
+.zip

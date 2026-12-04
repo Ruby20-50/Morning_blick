@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from sqlalchemy import String, DateTime
 from sqlalchemy.orm import Mapped, mapped_column
-from app.db import Base
+from app.database.session import Base
 
 
 class ProcessedWebhook(Base):
@@ -11,3 +11,6 @@ class ProcessedWebhook(Base):
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
+    # Only ids and the event type; never subjects, bodies, addresses or the raw payload.
+    event_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    message_id: Mapped[str | None] = mapped_column(String, nullable=True)

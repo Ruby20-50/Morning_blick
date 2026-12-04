@@ -37,6 +37,8 @@ class Settings(BaseModel):
     vbb_min_delay_minutes: int = 3  # smaller delays are not shown
     cache_ttl_vbb: int = 60
     cache_ttl_nylas: int = 60
+    cache_ttl_emails: int = 60
+    database_url: str | None = None  # optional; enables storing webhook notifications
 
 
 @lru_cache
@@ -69,4 +71,6 @@ def get_settings() -> Settings:
         vbb_min_delay_minutes=int(os.getenv("VBB_MIN_DELAY_MINUTES") or 3),
         cache_ttl_vbb=int(os.getenv("CACHE_TTL_VBB") or 60),
         cache_ttl_nylas=int(os.getenv("CACHE_TTL_NYLAS") or 60),
+        cache_ttl_emails=int(os.getenv("CACHE_TTL_EMAILS") or 60),
+        database_url=os.getenv("DATABASE_URL") or None,
     )

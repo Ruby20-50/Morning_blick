@@ -8,6 +8,8 @@ from app.main import app
 from app.schemas.briefing import (
     Briefing,
     DateSection,
+    EmailItem,
+    EmailSection,
     NewsItem,
     NewsSection,
     ScheduleItem,
@@ -44,6 +46,9 @@ def sentinel_briefing() -> Briefing:
                 ScheduleItem(title="SENTINEL-EVENT", time="09:00"),
                 ScheduleItem(title="SENTINEL-ALLDAY", all_day=True),
             ]
+        ),
+        emails=EmailSection.from_items(
+            [EmailItem(sender="SENTINEL-SENDER", subject="SENTINEL-SUBJECT")]
         ),
     )
 
@@ -114,6 +119,7 @@ SECTIONS = {
     "transport": ("updates", TransportSection, "No disruptions"),
     "news": ("news", NewsSection, "No data yet"),
     "schedule": ("tasks", ScheduleSection, "No data yet"),
+    "emails": ("emails", EmailSection, "No new emails in the last 24 hours"),
 }
 
 

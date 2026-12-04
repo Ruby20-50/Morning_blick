@@ -1,0 +1,55 @@
+{
+  "request_id": "req-messages-1",
+  "_comment": "Ages are relative to the tests' fixed now, 2026-11-30 10:00 Europe/Berlin (1796029200).",
+  "data": [
+    {
+      "id": "msg-11h", "grant_id": "grant-test", "object": "message",
+      "from": [{"name": "Bob Builder", "email": "bob@example.com"}],
+      "subject": "Re: Group project", "snippet": "Sounds good, see you tomorrow.",
+      "date": 1795987800, "unread": true
+    },
+    {
+      "id": "msg-2h", "grant_id": "grant-test", "object": "message",
+      "from": [{"email": "noreply@bank.example"}],
+      "subject": "Your monthly statement", "snippet": "Your statement for November is ready.",
+      "date": 1796021100, "unread": false
+    },
+    {
+      "id": "msg-no-date", "grant_id": "grant-test", "object": "message",
+      "from": [{"name": "Broken", "email": "broken@example.com"}],
+      "subject": "Message without a date", "snippet": "This one cannot be placed in time.",
+      "unread": true
+    },
+    {
+      "id": "msg-latest", "grant_id": "grant-test", "object": "message",
+      "from": [{"name": "Alice Example", "email": "alice@example.com"}],
+      "subject": "Lecture moved to room 204", "snippet": "Hi all, today's lecture takes place in room 204.",
+      "date": 1796026320, "unread": true
+    },
+    {
+      "id": "msg-25h", "grant_id": "grant-test", "object": "message",
+      "from": [{"name": "Erin", "email": "erin@example.com"}],
+      "subject": "Older than 24 hours", "snippet": "Should not be shown.",
+      "date": 1795939200, "unread": false
+    },
+    {
+      "id": "msg-no-address", "grant_id": "grant-test", "object": "message",
+      "from": [{"name": "Ghost"}],
+      "subject": "Sender without an address", "snippet": "Should be skipped.",
+      "date": 1796025000, "unread": true
+    },
+    {
+      "id": "msg-23h", "grant_id": "grant-test", "object": "message",
+      "from": [{"name": "", "email": "carol@example.com"}],
+      "subject": "A very long subject line that goes on and on about the quarterly planning meeting next week",
+      "snippet": "Hello team,\n\nplease find below the agenda for the quarterly planning meeting. We will cover budget, hiring and the roadmap for the next two quarters in detail.",
+      "date": 1795946400, "unread": false
+    },
+    {
+      "id": "msg-3h-no-subject", "grant_id": "grant-test", "object": "message",
+      "from": [{"name": "Dave", "email": "dave@example.com"}],
+      "snippet": "",
+      "date": 1796018400, "unread": false
+    }
+  ]
+}

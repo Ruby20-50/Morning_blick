@@ -2,14 +2,20 @@
 
 Morning Blick is a FastAPI app for a daily morning overview. Its start page shows the
 date and four live cards: Berlin weather (Open-Meteo), transport disruptions (VBB),
-today's calendar events (Nylas) and the top Hacker News stories. It also connects to email through
-[Nylas](https://www.nylas.com/) (API v3, official `nylas` Python SDK):
+today's calendar events (Nylas) and the top Hacker News stories, plus a full-width "Emails"
+card (Nylas, read-only) with up to 5 inbox emails received in the last 24 hours, newest
+first. Each shows sender, subject, snippet and an unread marker as plain text, with no date
+or time; with nothing new the card says "No new emails in the last 24 hours".
+
+It also connects to email through [Nylas](https://www.nylas.com/) (API v3, official `nylas` Python SDK):
 
 - sign in to a mailbox with OAuth (or use a fixed grant from `.env`)
 - list recent emails and send an email
 - receive a webhook for every new email (`message.created`), with signature verification
+- optionally store each webhook notification in Postgres, so a delivery that Nylas
+  repeats is handled only once
 
-All four cards are fetched concurrently on each page load (with a small in-memory cache).
+All five cards are fetched concurrently on each page load (with a small in-memory cache).
 If one source is slow or down, only its card shows "Currently unavailable".
 
 ## Project structure
@@ -23,8 +29,8 @@ morning_blick/
 │   │   ├── nylas_routes.py       # Nylas OAuth, email and webhook routes
 │   │   └── session.py            # cookie-based in-memory session middleware
 │   ├── config/settings.py        # Settings + get_settings(), values from env / .env
-│   ├── database/                 # work in progress, not wired in yet: SQLAlchemy session,
-│   │                             #   ProcessedWebhook model, mark_processed() for webhook dedup
+│   ├── database/                 # optional Postgres storage for webhook notifications:
+│   │                             #   lazy engine + init_db(), ProcessedWebhook model, mark_processed()
 │   ├── schemas/                  # pydantic models: briefing (page view model), weather,
 │   │                             #   hackernews, vbb, Nylas email/events/webhook
 │   ├── services/
@@ -73,19 +79,19 @@ API docs: http://127.0.0.1:8000/docs
 | `APP_BASE_URL` | Base URL of this app, default `http://localhost:8000` |
 | `SERVER_URL` | Public `https://` URL of the tunnel, used for the webhook |
 | `NYLAS_WEBHOOK_SECRET` | Secret printed by `create_webhook`; required to accept webhooks |
+| `DATABASE_URL` | Optional: SQLAlchemy URL of a Postgres database, e.g. `postgresql+psycopg://user:password@host:5432/postgres`; enables webhook storage (see below) |
 | `TIMEZONE` | Time zone for "today" and event times, default `Europe/Berlin` |
 | `HTTP_TIMEOUT`, `PROVIDER_TIMEOUT` | Seconds per HTTP request (5) and per card provider (8) |
 | `WEATHER_LATITUDE`, `WEATHER_LONGITUDE`, `WEATHER_TIMEZONE` | Weather location, default Berlin |
 | `HN_STORY_COUNT` | Number of Hacker News stories, default 5 |
 | `VBB_STOP_ID`, `VBB_DURATION_MINUTES`, `VBB_MIN_DELAY_MINUTES` | Transport stop, look-ahead window (30) and delay threshold (3) |
-| `CACHE_TTL_WEATHER`, `CACHE_TTL_HN`, `CACHE_TTL_VBB`, `CACHE_TTL_NYLAS` | Cache lifetimes in seconds (900, 600, 60, 60) |
+| `CACHE_TTL_WEATHER`, `CACHE_TTL_HN`, `CACHE_TTL_VBB`, `CACHE_TTL_NYLAS`, `CACHE_TTL_EMAILS` | Cache lifetimes in seconds (900, 600, 60, 60, 60); `CACHE_TTL_NYLAS` is for the schedule card, `CACHE_TTL_EMAILS` for the Emails card |
 
-The schedule card uses `NYLAS_API_KEY` plus `NYLAS_GRANT_ID` or the signed-in session;
+The schedule and Emails cards use `NYLAS_API_KEY` plus `NYLAS_GRANT_ID` or the signed-in session;
 without them it shows "Currently unavailable".
 
-`OPENAI_API_KEY` and the `POSTGRES_*` / `DATABASE_URL` entries in `.env.example` are
-reserved for later milestones; the running app does not read them yet. Only the unfinished
-`app/database/session.py` reads `DATABASE_URL`, and nothing imports that module yet.
+`OPENAI_API_KEY` and the lowercase `database_user`, `database_host`, `database_port` and
+`database` entries in `.env.example` are not read by the app; only `DATABASE_URL` is.
 
 ### Finding a VBB stop id
 
@@ -146,13 +152,31 @@ Cloudflare tunnel exposes only `/events`. Setup order:
 4. Copy the printed secret into `.env` as `NYLAS_WEBHOOK_SECRET` (never commit it).
 5. Restart the app so the new secret is loaded.
 
+### Storing notifications (optional)
+
+Nylas retries deliveries, so the same notification can arrive more than once. When
+`DATABASE_URL` is set:
+
+- at startup the app creates the table `processed_webhooks` if it is missing
+  (`init_db()`; no migrations);
+- every signed, well-formed notification is stored with its notification id, event type,
+  message id (for `message.created`) and the time it was received. Subjects, bodies,
+  addresses and the raw payload are never stored;
+- a notification id that is already in the table is answered with `200` and not
+  processed again;
+- if the database cannot be reached (3 s connect timeout), the error type is logged and the
+  notification is processed as if it were new, so Nylas still gets its `200`.
+
+Without `DATABASE_URL` nothing is stored and every delivery is processed.
+
 ## Tests
 
 `uv run pytest` runs the whole suite. It never touches the network: `tests/conftest.py`
 replaces the app's httpx2 client with one that refuses to connect and blocks the Nylas
 SDK's HTTP calls. Provider tests pass in an `httpx2.MockTransport` client (or a mocked
 Nylas client) fed with hand-written fixtures in `tests/fixtures/*.json`, shaped after the
-official docs. Caches are cleared before and after every test.
+official docs. Caches are cleared before and after every test. `DATABASE_URL` is removed
+for every test; the webhook storage tests use an in-memory SQLite database instead.
 
 ## Data sources and attribution
 
@@ -162,6 +186,7 @@ official docs. Caches are cleared before and after every test.
 | Berlin updates | [v6.vbb.transport.rest](https://v6.vbb.transport.rest/) (VBB timetable and real-time data) | Community-run, unofficial wrapper around the VBB HAFAS API; no SLA | 100 requests/min (burst 200), no key | 60 s per stop |
 | Most recent news | [Hacker News API](https://github.com/HackerNews/API) (Firebase) | Public API by Y Combinator | No documented rate limit; 1 + up to 10 requests per refresh | 10 min |
 | Tasks of the day | [Nylas Calendar API v3](https://developer.nylas.com/docs/reference/api/events/get-all-events/) | Your Nylas plan's terms; reads only your own grant's primary calendar | Per your Nylas plan; HTTP 429 when exceeded (the card then shows "Currently unavailable") | 60 s per grant |
+| Emails | [Nylas Messages API v3](https://developer.nylas.com/docs/reference/api/messages/get-messages/) | Your Nylas plan's terms; reads only your own grant's inbox, read-only | One request per refresh (`in=INBOX`, `received_after` = now − 24 h, `limit=5`, `select` of 7 fields, no bodies); HTTP 429 when exceeded (the card then shows "Currently unavailable") | 60 s per grant |
 
 - **Open-Meteo attribution:** every page carries "Weather data by Open-Meteo.com" (linked to
   open-meteo.com) and a link to the CC BY 4.0 licence in the footer. If you use the app
@@ -172,16 +197,35 @@ official docs. Caches are cleared before and after every test.
   `app/services/vbb.py:get_departures()`, so it can be replaced by VBB's official
   GTFS-Realtime feed later. The `delay` field is in seconds: the docs only show an example,
   and this was confirmed against live data (`delay` = `when` − `plannedWhen`).
+- **Which folder counts as the inbox:** the Emails card asks Nylas for `in=INBOX`. The Nylas
+  docs say `in` takes a folder or label ID. On Google, `INBOX` is the inbox label ID, and
+  the IMAP examples use the folder name `INBOX`. On Microsoft, folder IDs are opaque and the
+  docs recommend looking up the ID with the Folders API, so `INBOX` is not confirmed there.
+  The card falls back to "Currently unavailable" if Nylas rejects it.
 - **Rate limits and caching:** the caches are per process and in memory. With several worker
   processes, multiply the request rates above by the number of workers.
-- **Privacy:** logs contain counts and exception types only, never event titles, email
-  content, calendar ids or coordinates.
+- **Privacy:** logs contain counts, exception types, HTTP status codes and durations only,
+  never event titles, email content, calendar ids or coordinates.
+- **Failure log line:** when a card falls back to "Currently unavailable", one warning is
+  logged per failed card:
+
+  ```
+  briefing provider failed: provider=transport error=HTTPStatusError status=503 elapsed=0.4s
+  ```
+
+  `provider` is the card's provider (`weather`, `news`, `transport`, `schedule`, `emails`).
+  `error` is the exception type. `status` is the HTTP status, taken only from
+  `httpx2.HTTPStatusError` and the Nylas SDK's `NylasApiError`, and `-` for everything else
+  (timeouts, connection errors, bad data). `elapsed` counts the seconds from the provider's
+  start until it failed, or until the page stopped waiting (`error=TimeoutError` after
+  `PROVIDER_TIMEOUT`). The exception message, URL, headers and response body are never
+  logged.
 
 ## Current status
 
 Last verified on 2026-11-16:
 
-- **Tests:** `uv run pytest`: 120 passed, offline.
+- **Tests:** `uv run pytest`: 125 passed, offline.
 - **App:** `uv run morning-blick` against the live APIs:
   - `/health` returns `{"status":"ok","app":"Morning Blick"}`.
   - The first `GET /` took about 2.3 s, and a cached reload about 0.04 s.
@@ -200,6 +244,10 @@ Last verified on 2026-11-16:
   are covered by tests only, because the calendar was empty during the live check.
 - **Empty schedule text:** an empty calendar shows "No data yet" (the original wording);
   "No events today" would be clearer.
+- **One malformed message can blank the Emails card:** the Nylas SDK decodes a whole page
+  of messages at once. A message it cannot decode (for example a non-numeric `date`) makes
+  the whole card "Currently unavailable". Messages the SDK does decode but that have no id,
+  no date or no sender address are skipped and only counted in the log. Accepted for now.
 - **One unusual event can blank the schedule card:** the Nylas SDK decodes a whole page of
   events at once. An unknown `when` type makes the whole card "Currently unavailable"
   instead of skipping just that event.
@@ -214,12 +262,14 @@ Last verified on 2026-11-16:
   (`HTTP_TIMEOUT`) ends, because Python threads cannot be stopped.
 - **Caches are per process:** with several workers, each keeps its own cache, and request
   rates to the APIs multiply accordingly.
-- **Database layer is unfinished:** `app/database/` is meant to drop duplicate Nylas
-  webhook deliveries (`mark_processed()`), but it is not used yet and cannot be imported
-  as written: `crud.py` imports from `app.models` (empty) and `models.py` from `app.db`
-  (does not exist; `Base` lives in `app/database/session.py`). `session.py` also needs
-  `DATABASE_URL` set at import time, and there is no Postgres service in
-  `docker-compose.yml` and no table creation or migrations yet.
+- **Webhook storage not checked against a live database:** it is covered by tests with
+  SQLite only.
+- **No migrations:** `init_db()` only creates missing tables. A changed model (for example
+  new columns on an existing `processed_webhooks` table) is not applied automatically.
+- **Duplicates can slip through:** if the database is down, a repeated delivery is
+  processed again. Rows are never deleted, so the table keeps growing.
+- **No database service in `docker-compose.yml`:** Postgres has to run elsewhere
+  (for example Supabase).
 
 ## Tutorials used to finish this project
 
@@ -229,3 +279,4 @@ Repositories:
 
 - [workspace-template](https://github.com/daveebbelaar/demo-project/tree/main)
 - [ai-cookbook](https://github.com/daveebbelaar/ai-cookbook)
+- [Building AI Agents in Pure Python](https://www.youtube.com/watch?v=bZzyPscbtI8&t=2s)
