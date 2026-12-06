@@ -1,11 +1,27 @@
 # Morning Blick
 
-Morning Blick is a FastAPI app for a daily morning overview. Its start page shows the
-date and four live cards: Berlin weather (Open-Meteo), transport disruptions (VBB),
-today's calendar events (Nylas) and the top Hacker News stories, plus a full-width "Emails"
-card (Nylas, read-only) with up to 5 inbox emails received in the last 24 hours, newest
-first. Each shows sender, subject, snippet and an unread marker as plain text, with no date
-or time; with nothing new the card says "No new emails in the last 24 hours".
+Morning Blick is a FastAPI app for a daily morning overview. It is moving towards
+"an AI decides the daily plan, and the page shows what the decision is based on"; there
+is no AI yet. The start page shows:
+
+- **Facts for today's plan:** one plain list with three lines: the Berlin weather
+  (Open-Meteo: current temperature and condition, today's min/max and rain chance), the
+  number of appointments today and the number of new emails in the last 24 hours. It
+  repeats counts only, never event titles or email content. If a source is unavailable,
+  its line says "unavailable". The date is not in this list; it is in the page header.
+  The lines come from one pure function, `app/services/facts.py:build_facts()`, which
+  will later also feed the model.
+- **Appointments:** today's calendar events (Nylas).
+- **Most recent news:** the top Hacker News stories.
+- **Emails** (full width, Nylas, read-only): up to 5 inbox emails received in the last
+  24 hours, newest first. Each shows sender, subject, snippet and an unread marker as
+  plain text, with no date or time; with nothing new the card says "No new emails in the
+  last 24 hours".
+- **Tasks** (full width): your own tasks, stored in the database (see [Tasks](#tasks)).
+
+Layout: Facts (top left) and Appointments (bottom left) next to Most recent news (right,
+spanning both rows); Emails and Tasks below, full width. On narrow screens all cards
+stack: Facts, Appointments, News, Emails, Tasks.
 
 It also connects to email through [Nylas](https://www.nylas.com/) (API v3, official `nylas` Python SDK):
 
@@ -15,8 +31,9 @@ It also connects to email through [Nylas](https://www.nylas.com/) (API v3, offic
 - optionally store each webhook notification in Postgres, so a delivery that Nylas
   repeats is handled only once
 
-All five cards are fetched concurrently on each page load (with a small in-memory cache).
-If one source is slow or down, only its card shows "Currently unavailable".
+The page's five providers (weather, news, schedule, emails, tasks) run concurrently on
+each page load (with a small in-memory cache). If one source is slow or down, only its
+card shows "Currently unavailable", or its Facts line says "unavailable".
 
 ## Project structure
 
@@ -27,20 +44,25 @@ morning_blick/
 │   ├── api/
 │   │   ├── routes.py             # start page, /ask, /health
 │   │   ├── nylas_routes.py       # Nylas OAuth, email and webhook routes
+│   │   ├── task_routes.py        # manual tasks: create, toggle done, delete (HTML forms)
+│   │   ├── forms.py              # form_fields(): the one urlencoded-form parser (/ask, tasks)
+│   │   ├── csrf.py               # blocks cross-site POST/PUT/PATCH/DELETE (403)
 │   │   └── session.py            # cookie-based in-memory session middleware
 │   ├── config/settings.py        # Settings + get_settings(), values from env / .env
-│   ├── database/                 # optional Postgres storage for webhook notifications:
-│   │                             #   lazy engine + init_db(), ProcessedWebhook model, mark_processed()
+│   ├── database/                 # optional Postgres storage (SQLAlchemy 2 + psycopg 3):
+│   │                             #   lazy engine, get_db() dependency, init_db(); ai_models Base,
+│   │                             #   ProcessedWebhook, AppMeta, Task; mark_processed()
 │   ├── schemas/                  # pydantic models: briefing (page view model), weather,
-│   │                             #   hackernews, vbb, Nylas email/events/webhook
+│   │                             #   hackernews, Nylas email/events/webhook
 │   ├── services/
-│   │   ├── briefing.py           # build_briefing(): runs all providers in a thread pool
-│   │   ├── weather.py            # Open-Meteo forecast -> weather card
+│   │   ├── briefing.py           # build_briefing(): runs the page's providers in a thread pool
+│   │   ├── weather.py            # Open-Meteo forecast -> weather line of the Facts card
 │   │   ├── hackernews.py         # Hacker News top stories -> news card
-│   │   ├── vbb.py                # VBB departures -> transport card (get_departures())
+│   │   ├── facts.py              # build_facts(): "Facts for today's plan" lines (pure)
 │   │   ├── cache.py              # small thread-safe in-memory TTL cache
 │   │   ├── http.py               # shared httpx2 client factory, http(s) URL check
 │   │   ├── nylas_service.py      # Nylas client factory, OAuth, email, today's events
+│   │   ├── tasks.py              # manual tasks: validation, database operations, 24 h cleanup, "Tasks" section
 │   │   └── nylas_webhook.py      # webhook signature check (HMAC-SHA256)
 │   ├── scripts/create_webhook.py # one-off script that registers the Nylas webhook
 │   ├── templates/index.html      # start page
@@ -64,6 +86,33 @@ uv run uvicorn app.main:app --reload   # http://127.0.0.1:8000
 uv run pytest                    # run the tests
 ```
 
+The database is optional. Without `DATABASE_URL`, or when the database cannot be reached,
+the app starts normally, all cards work, and startup logs exactly one line:
+`Database disabled: DATABASE_URL is not set` or
+`Database initialisation failed: <ExceptionType>`. With a reachable database, startup
+creates any missing tables (`processed_webhooks`, `app_meta`, `tasks`); connecting gives up
+after 3 s. The "Tasks" section needs the database; without it, it shows "Tasks need the
+database" and the task forms redirect back with that message.
+
+Tables are created only at startup. If the database was unreachable when the app started,
+restart the app once it is reachable again.
+
+### Tasks
+
+- Tasks are stored in this app's database only. They are never written to the calendar;
+  the "Appointments" card only reads calendar events.
+- The "Tasks" section lists open tasks first (by due date, undated last, then oldest
+  first) and done tasks below them under a small "Done" label, most recently checked off
+  first. Every task has a Delete button, which deletes it immediately.
+- **24-hour rule:** a done task is deleted `DONE_TASK_HOURS` (default 24) after it was
+  checked off (`done_at`). Open tasks are never deleted automatically, whatever their age.
+  Reopening a done task clears `done_at`, so it is no longer scheduled for deletion.
+- The cleanup runs only while the app runs: once at startup, and then at most once every
+  10 minutes when the start page loads (in-memory timestamp, per process). So a done task
+  is removed within about 24 hours and 10 minutes of use, or on the next start or page
+  load after that. If the database is unavailable, the cleanup is skipped with one log
+  line (`tasks: cleanup skipped: <ExceptionType>`); it never causes an error page.
+
 API docs: http://127.0.0.1:8000/docs
 
 ## Configuration (`.env`)
@@ -79,41 +128,31 @@ API docs: http://127.0.0.1:8000/docs
 | `APP_BASE_URL` | Base URL of this app, default `http://localhost:8000` |
 | `SERVER_URL` | Public `https://` URL of the tunnel, used for the webhook |
 | `NYLAS_WEBHOOK_SECRET` | Secret printed by `create_webhook`; required to accept webhooks |
-| `DATABASE_URL` | Optional: SQLAlchemy URL of a Postgres database, e.g. `postgresql+psycopg://user:password@host:5432/postgres`; enables webhook storage (see below) |
+| `DATABASE_URL` | Optional. SQLAlchemy URL of a Postgres database, format `postgresql+psycopg://<user>:<password>@<host>:<port>/<database>` (psycopg 3 driver). Needed only for webhook storage (see below) and the `app_meta` table; without it the app runs and nothing is stored |
 | `TIMEZONE` | Time zone for "today" and event times, default `Europe/Berlin` |
 | `HTTP_TIMEOUT`, `PROVIDER_TIMEOUT` | Seconds per HTTP request (5) and per card provider (8) |
 | `WEATHER_LATITUDE`, `WEATHER_LONGITUDE`, `WEATHER_TIMEZONE` | Weather location, default Berlin |
 | `HN_STORY_COUNT` | Number of Hacker News stories, default 5 |
-| `VBB_STOP_ID`, `VBB_DURATION_MINUTES`, `VBB_MIN_DELAY_MINUTES` | Transport stop, look-ahead window (30) and delay threshold (3) |
-| `CACHE_TTL_WEATHER`, `CACHE_TTL_HN`, `CACHE_TTL_VBB`, `CACHE_TTL_NYLAS`, `CACHE_TTL_EMAILS` | Cache lifetimes in seconds (900, 600, 60, 60, 60); `CACHE_TTL_NYLAS` is for the schedule card, `CACHE_TTL_EMAILS` for the Emails card |
+| `DONE_TASK_HOURS` | Hours after which a done task is deleted, default 24 (see [Tasks](#tasks)); open tasks are never deleted automatically. An empty value means 24; a negative value stops the app at startup with `DONE_TASK_HOURS must be 0 or more …` |
+| `CACHE_TTL_WEATHER`, `CACHE_TTL_HN`, `CACHE_TTL_NYLAS`, `CACHE_TTL_EMAILS` | Cache lifetimes in seconds (900, 600, 60, 60); `CACHE_TTL_NYLAS` is for the schedule card, `CACHE_TTL_EMAILS` for the Emails card |
 
 The schedule and Emails cards use `NYLAS_API_KEY` plus `NYLAS_GRANT_ID` or the signed-in session;
 without them it shows "Currently unavailable".
 
-`OPENAI_API_KEY` and the lowercase `database_user`, `database_host`, `database_port` and
-`database` entries in `.env.example` are not read by the app; only `DATABASE_URL` is.
-
-### Finding a VBB stop id
-
-The transport card shows delays and cancellations for one stop (`VBB_STOP_ID`,
-default `900100003` = S+U Alexanderplatz Bhf). To find the id of another stop, search
-for it by name:
-
-```bash
-curl 'https://v6.vbb.transport.rest/locations?query=Ostkreuz&results=5&addresses=false&poi=false'
-```
-
-Each result with `"type": "stop"` has an `id`; put it into `.env` as `VBB_STOP_ID`.
-Only delays of at least `VBB_MIN_DELAY_MINUTES` (default 3) and cancellations within the
-next `VBB_DURATION_MINUTES` (default 30) are shown; otherwise the card says "No disruptions".
+`OPENAI_API_KEY`, the lowercase `database_user`, `database_host`, `database_port` and
+`database` entries, and the `SUPABASE_*` / `NEXT_PUBLIC_SUPABASE_*` entries in
+`.env.example` are not read by the app; only `DATABASE_URL` is.
 
 ## Endpoints
 
 | Method | Path | Description |
 |---|---|---|
 | GET | `/` | Start page with the live morning briefing |
-| POST | `/ask` | Form field `question`; echoes it back |
+| POST | `/ask` | Form field `question`; echoes it back (invalid UTF-8 is replaced, never a 500) |
 | GET | `/health` | Health check |
+| POST | `/tasks` | Form fields `title` (1–200 characters after trimming) and optional `due_date` (`YYYY-MM-DD`); creates a task. At most 200 open tasks |
+| POST | `/tasks/{id}/done` | Toggles a task between open and done (`done_at` is set or cleared; reopening cancels the 24-hour deletion) |
+| POST | `/tasks/{id}/delete` | Deletes the task immediately (open or done). Only done tasks are also deleted automatically, `DONE_TASK_HOURS` after `done_at` |
 | GET | `/nylas/auth` | Returns the grant id, or redirects to the Nylas login |
 | GET | `/oauth/exchange` | OAuth callback; stores the grant id in the session |
 | GET | `/nylas/recent-emails` | Recent emails of the signed-in mailbox |
@@ -121,9 +160,33 @@ next `VBB_DURATION_MINUTES` (default 30) are shown; otherwise the card says "No 
 | GET | `/events` | Answers the Nylas webhook challenge |
 | POST | `/events` | Receives Nylas webhooks (requires a valid `x-nylas-signature`) |
 
+The task routes are plain HTML forms. They always answer `303` with a redirect to
+`/#my-tasks`. On a problem the redirect carries a fixed error code
+(`/?task_error=<code>#my-tasks`), and the page shows a fixed message for it, never the
+submitted text. Codes: `title_empty`, `title_too_long`, `bad_due_date`, `too_many_open`,
+`not_found` and `no_database` (database missing or unreachable; never a 500).
+
 The email routes return `401 Not authenticated` until a grant is available, either from
 `NYLAS_GRANT_ID` or after signing in via `/nylas/auth`. Sessions are kept in memory and
 reset whenever the app restarts.
+
+### Cross-site requests (CSRF)
+
+Another website open in your browser must not be able to submit forms to this app (add or
+delete tasks, send an email). `app/api/csrf.py` checks every POST, PUT, PATCH and DELETE
+before any route or session runs:
+
+- if the browser sends `Sec-Fetch-Site`, only `same-origin` and `none` pass;
+- otherwise, if it sends `Origin`, only `http://localhost:PORT`, `http://127.0.0.1:PORT`
+  and the origin of `APP_BASE_URL` pass (`null` never does);
+- a request with neither header passes (curl, the Nylas webhook, tests): it cannot come
+  from a page in your browser.
+
+Everything else gets a plain-text `403 Forbidden` with no details, and one log line:
+`csrf: blocked method=POST path=/tasks/7/delete reason=origin` (reason `origin` or
+`sec_fetch_site`; never header values or the query string). GET, HEAD and OPTIONS are not
+checked. If you open the app under another address (for example a LAN IP), set
+`APP_BASE_URL` to it, or the forms there get a 403.
 
 ## Nylas OAuth sign-in
 
@@ -157,8 +220,8 @@ Cloudflare tunnel exposes only `/events`. Setup order:
 Nylas retries deliveries, so the same notification can arrive more than once. When
 `DATABASE_URL` is set:
 
-- at startup the app creates the table `processed_webhooks` if it is missing
-  (`init_db()`; no migrations);
+- at startup the app creates the tables `processed_webhooks` and `app_meta` if they are
+  missing (`init_db()` with `create_all`; no migrations);
 - every signed, well-formed notification is stored with its notification id, event type,
   message id (for `message.created`) and the time it was received. Subjects, bodies,
   addresses and the raw payload are never stored;
@@ -182,21 +245,14 @@ for every test; the webhook storage tests use an in-memory SQLite database inste
 
 | Card | Source | Licence / terms | Limits | Cache |
 |---|---|---|---|---|
-| Weather | [Open-Meteo](https://open-meteo.com/) Forecast API | Data under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); attribution is mandatory | Free tier is for non-commercial use only: 600 calls/min, 5,000/hour, under 10,000/day, 300,000/month | 15 min |
-| Berlin updates | [v6.vbb.transport.rest](https://v6.vbb.transport.rest/) (VBB timetable and real-time data) | Community-run, unofficial wrapper around the VBB HAFAS API; no SLA | 100 requests/min (burst 200), no key | 60 s per stop |
+| Weather (Facts card) | [Open-Meteo](https://open-meteo.com/) Forecast API | Data under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); attribution is mandatory | Free tier is for non-commercial use only: 600 calls/min, 5,000/hour, under 10,000/day, 300,000/month | 15 min |
 | Most recent news | [Hacker News API](https://github.com/HackerNews/API) (Firebase) | Public API by Y Combinator | No documented rate limit; 1 + up to 10 requests per refresh | 10 min |
-| Tasks of the day | [Nylas Calendar API v3](https://developer.nylas.com/docs/reference/api/events/get-all-events/) | Your Nylas plan's terms; reads only your own grant's primary calendar | Per your Nylas plan; HTTP 429 when exceeded (the card then shows "Currently unavailable") | 60 s per grant |
+| Appointments | [Nylas Calendar API v3](https://developer.nylas.com/docs/reference/api/events/get-all-events/) | Your Nylas plan's terms; reads only your own grant's primary calendar | Per your Nylas plan; HTTP 429 when exceeded (the card then shows "Currently unavailable") | 60 s per grant |
 | Emails | [Nylas Messages API v3](https://developer.nylas.com/docs/reference/api/messages/get-messages/) | Your Nylas plan's terms; reads only your own grant's inbox, read-only | One request per refresh (`in=INBOX`, `received_after` = now − 24 h, `limit=5`, `select` of 7 fields, no bodies); HTTP 429 when exceeded (the card then shows "Currently unavailable") | 60 s per grant |
 
 - **Open-Meteo attribution:** every page carries "Weather data by Open-Meteo.com" (linked to
   open-meteo.com) and a link to the CC BY 4.0 licence in the footer. If you use the app
   commercially, you need an Open-Meteo API plan.
-- **VBB is community-run:** `v6.vbb.transport.rest` is run by volunteers
-  ([public-transport](https://github.com/public-transport)), not by VBB. It can be slow or
-  down, and its data format can change. All access goes through
-  `app/services/vbb.py:get_departures()`, so it can be replaced by VBB's official
-  GTFS-Realtime feed later. The `delay` field is in seconds: the docs only show an example,
-  and this was confirmed against live data (`delay` = `when` − `plannedWhen`).
 - **Which folder counts as the inbox:** the Emails card asks Nylas for `in=INBOX`. The Nylas
   docs say `in` takes a folder or label ID. On Google, `INBOX` is the inbox label ID, and
   the IMAP examples use the folder name `INBOX`. On Microsoft, folder IDs are opaque and the
@@ -204,16 +260,29 @@ for every test; the webhook storage tests use an in-memory SQLite database inste
   The card falls back to "Currently unavailable" if Nylas rejects it.
 - **Rate limits and caching:** the caches are per process and in memory. With several worker
   processes, multiply the request rates above by the number of workers.
-- **Privacy:** logs contain counts, exception types, HTTP status codes and durations only,
-  never event titles, email content, calendar ids or coordinates.
+- **Privacy:** logs contain counts, ids, exception types, HTTP status codes and durations
+  only, never event titles, email content, calendar ids or coordinates. A `message.created`
+  webhook logs `New email id=<id> thread_id=<id>` only, never the subject, sender, snippet
+  or body. Failing Nylas calls in the email and OAuth routes log the exception type only
+  (for example `Sending email failed: NylasApiError`), with no message and no traceback.
+- **Database privacy:** `DATABASE_URL`, its password, host and query parameters are never
+  logged. SQL echo is off, and SQL parameters are hidden from error messages
+  (`hide_parameters=True`); database errors are logged by exception type only. The database
+  stores ids, event types, timestamps, `app_meta` key/value pairs and your own task titles
+  and due dates. It never stores email subjects, snippets, bodies or addresses. Timestamps
+  are timezone-aware UTC.
+- **Task privacy:** task logs contain ids, counts and exception types only, e.g.
+  `tasks: created id=7 (3 open)`, `tasks: id=7 done=True`, `tasks: deleted id=7`,
+  `tasks: cleanup deleted 2 done tasks`. Task titles are never logged. On the page, titles are HTML-escaped, so HTML in a title shows
+  as text.
 - **Failure log line:** when a card falls back to "Currently unavailable", one warning is
   logged per failed card:
 
   ```
-  briefing provider failed: provider=transport error=HTTPStatusError status=503 elapsed=0.4s
+  briefing provider failed: provider=weather error=HTTPStatusError status=503 elapsed=0.4s
   ```
 
-  `provider` is the card's provider (`weather`, `news`, `transport`, `schedule`, `emails`).
+  `provider` is the card's provider (`weather`, `news`, `schedule`, `emails`, `tasks`).
   `error` is the exception type. `status` is the HTTP status, taken only from
   `httpx2.HTTPStatusError` and the Nylas SDK's `NylasApiError`, and `-` for everything else
   (timeouts, connection errors, bad data). `elapsed` counts the seconds from the provider's
@@ -253,8 +322,6 @@ Last verified on 2026-11-16:
   instead of skipping just that event.
 - **Nylas rate limits:** the Nylas docs give no numbers for listing calendars and events.
   The app relies on the 60 s cache and treats HTTP 429 as "unavailable".
-- **VBB service notices are not shown:** departures are requested with `remarks=false`.
-  Only delays (at least `VBB_MIN_DELAY_MINUTES`) and cancellations appear.
 - **No logging setup:** the app's info logs (e.g. how many events were fetched) are not
   shown when running uvicorn. Warnings are.
 - **Slow providers keep running in the background:** a provider that misses

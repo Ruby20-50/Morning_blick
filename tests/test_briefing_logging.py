@@ -4,6 +4,7 @@ import logging
 import re
 import time
 
+import httpx2
 import pytest
 from nylas.models.errors import NylasApiError, NylasApiErrorResponse, NylasApiErrorResponseData, NylasSdkTimeoutError
 
@@ -78,3 +79,29 @@ def test_successful_providers_log_nothing(caplog):
     with caplog.at_level(logging.WARNING, logger="app.services.briefing"):
         briefing.run_providers({"news": (lambda: NewsSection.from_items([]), NewsSection)}, 2.0)
     assert "briefing provider failed" not in caplog.text
+
+
+# --- httpx2 errors (moved from the removed VBB tests; a fake provider, no network) ---
+
+FAKE_URL = "https://api.example.invalid/stops/SECRET-STOP-ID/departures?token=" + FAKE_SECRET
+
+
+def http_status_error(status: int) -> httpx2.HTTPStatusError:
+    request = httpx2.Request("GET", FAKE_URL)
+    response = httpx2.Response(status, json={"error": True, "msg": "SECRET-RESPONSE-TEXT"}, request=request)
+    return httpx2.HTTPStatusError(f"{status} for {FAKE_URL}: SECRET-RESPONSE-TEXT", request=request, response=response)
+
+
+@pytest.mark.parametrize("status", [429, 404])
+def test_http_status_error_logs_its_status_but_no_response_text(caplog, status):
+    line = run_failing(http_status_error(status), caplog)
+    assert line["error"] == "HTTPStatusError" and line["status"] == str(status)
+    for leaked in ["SECRET-RESPONSE-TEXT", "SECRET-STOP-ID", "api.example.invalid", "departures", FAKE_SECRET]:
+        assert leaked not in caplog.text
+
+
+def test_read_timeout_logs_status_dash_and_no_url(caplog):
+    timeout = httpx2.ReadTimeout(f"timed out reading {FAKE_URL}", request=httpx2.Request("GET", FAKE_URL))
+    line = run_failing(timeout, caplog)
+    assert line["error"] == "ReadTimeout" and line["status"] == "-"
+    assert "api.example.invalid" not in caplog.text and FAKE_SECRET not in caplog.text

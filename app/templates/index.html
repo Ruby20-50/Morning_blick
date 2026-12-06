@@ -15,17 +15,16 @@
     h1 { margin: 0; font-size: 1.75rem; }
     .date { color: #666; }
     .grid {
-      display: grid; grid-template-columns: 1fr 2fr; grid-template-areas: "weather updates" "tasks news";
+      display: grid; grid-template-columns: 1fr 2fr; grid-template-areas: "facts news" "tasks news";
       gap: 16px; align-items: stretch;
     }
-    .weather { grid-area: weather; } .updates { grid-area: updates; }
-    .tasks { grid-area: tasks; } .news { grid-area: news; }
+    .facts { grid-area: facts; } .tasks { grid-area: tasks; } .news { grid-area: news; }
     .card { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 16px 18px; }
     .card h2 { margin: 0 0 10px; font-size: 1rem; }
     .card ul { margin: 0; padding-left: 18px; }
     .card li + li { margin-top: 6px; }
     .empty { color: #999; font-style: italic; margin: 0; }
-    /* Emails: provisional full-width row under the four cards. */
+    /* Emails: provisional full-width row under the grid. */
     .emails { margin-top: 16px; }
     .emails ul { list-style: none; padding-left: 0; }
     .email-sender, .email-subject, .email-snippet { display: block; overflow-wrap: anywhere; }
@@ -34,6 +33,23 @@
     .unread-dot { color: #1a73e8; }
     .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     form { display: flex; gap: 8px; margin-top: 20px; }
+    /* Tasks: full-width row under the Emails card. Scoped so the global form/button styles stay as they are. */
+    .my-tasks { margin-top: 16px; }
+    .my-tasks form { margin-top: 0; }
+    .my-tasks .task-new { flex-wrap: wrap; margin-bottom: 12px; }
+    .my-tasks .task-new input[type="text"] { min-width: 12rem; padding: 8px 10px; }
+    .my-tasks input[type="date"] { padding: 8px 10px; font: inherit; border: 1px solid #ccc; border-radius: 10px; }
+    .my-tasks button { padding: 6px 12px; font-size: 0.875rem; }
+    .my-tasks .task-new button { padding: 8px 16px; font-size: 1rem; }
+    .my-tasks ul { list-style: none; padding-left: 0; }
+    .my-tasks li { display: flex; align-items: center; gap: 8px; }
+    .my-tasks .task-title { flex: 1; overflow-wrap: anywhere; }
+    .my-tasks .task-due { color: #666; font-size: 0.875rem; white-space: nowrap; }
+    .my-tasks .is-done .task-title { text-decoration: line-through; color: #888; }
+    .my-tasks button.secondary { background: #fff; color: #1f1f1f; }
+    .my-tasks .done-label { margin: 12px 0 4px; font-size: 0.875rem; font-weight: 600; color: #888; text-transform: uppercase; letter-spacing: 0.04em; }
+    .my-tasks .task-list-done { opacity: 0.75; }
+    .task-error { color: #a50e0e; margin: 0 0 10px; }
     input[type="text"] {
       flex: 1; padding: 12px 14px; font: inherit; border: 1px solid #ccc; border-radius: 10px; background: #fff;
     }
@@ -45,7 +61,7 @@
     footer a { color: inherit; }
     @media (max-width: 640px) {
       body { padding: 16px; }
-      .grid { grid-template-columns: 1fr; grid-template-areas: "weather" "tasks" "updates" "news"; }
+      .grid { grid-template-columns: 1fr; grid-template-areas: "facts" "tasks" "news"; }
     }
   </style>
 </head>
@@ -71,9 +87,12 @@
   {% endmacro %}
 
   <div class="grid">
-    {% call(item) card("weather", "Weather in Berlin", briefing.weather) %}{{ item }}{% endcall %}
-    {% call(item) card("updates", "Berlin updates", briefing.transport, "No disruptions") %}{{ item }}{% endcall %}
-    {% call(item) card("tasks", "Tasks of the day", briefing.schedule) -%}
+    {# One plain list built by services/facts.py; an unavailable source says so on its own line. #}
+    <section class="card facts">
+      <h2>Facts for today's plan</h2>
+      <ul>{% for fact in facts %}<li>{{ fact }}</li>{% endfor %}</ul>
+    </section>
+    {% call(item) card("tasks", "Appointments", briefing.schedule, "No appointments today") -%}
       {%- if item.time %}{{ item.time }} {% elif item.all_day %}All day · {% endif %}{{ item.title -}}
     {%- endcall %}
     {% call(item) card("news", "Most recent news", briefing.news) -%}
@@ -96,6 +115,47 @@
       {%- if item.snippet %}<span class="email-snippet">{{ item.snippet }}</span>{% endif %}
     </div>
   {%- endcall %}
+
+  {# Manual tasks (stored in the database, never written to the calendar). Separate from the
+     "Appointments" card, which shows calendar events. Open tasks first, done tasks below. #}
+  {% macro task_row(task) %}
+          <li class="{{ 'is-done' if task.done else 'is-open' }}">
+            <form action="/tasks/{{ task.id }}/done" method="post">
+              <button type="submit" class="secondary">{{ "Reopen" if task.done else "Done" }}</button>
+            </form>
+            <span class="task-title">{{ task.title }}</span>
+            {%- if task.due_date %}<span class="task-due">due {{ task.due_date.isoformat() }}</span>{% endif %}
+            <form action="/tasks/{{ task.id }}/delete" method="post">
+              <button type="submit" class="secondary">Delete</button>
+            </form>
+          </li>
+  {%- endmacro %}
+  <section class="card my-tasks" id="my-tasks">
+    <h2>Tasks</h2>
+    {% if task_error %}<p class="task-error" role="alert">{{ task_error }}</p>{% endif %}
+    {% if briefing.tasks.status == "unavailable" %}
+      <p class="empty">Tasks need the database</p>
+    {% else %}
+      <form action="/tasks" method="post" class="task-new">
+        <input type="text" name="title" maxlength="200" required placeholder="New task" aria-label="New task title">
+        <input type="date" name="due_date" aria-label="Due date (optional)">
+        <button type="submit">Add</button>
+      </form>
+      {% if briefing.tasks.items %}
+        {% set open_tasks = briefing.tasks.items | rejectattr("done") | list %}
+        {% set done_tasks = briefing.tasks.items | selectattr("done") | list %}
+        {% if open_tasks %}
+          <ul class="task-list-open">{% for task in open_tasks %}{{ task_row(task) }}{% endfor %}</ul>
+        {% endif %}
+        {% if done_tasks %}
+          <p class="done-label">Done</p>
+          <ul class="task-list-done">{% for task in done_tasks %}{{ task_row(task) }}{% endfor %}</ul>
+        {% endif %}
+      {% else %}
+        <p class="empty">No tasks yet</p>
+      {% endif %}
+    {% endif %}
+  </section>
 
   <form action="/ask" method="post">
     <input type="text" name="question" placeholder="Ask your assistant" aria-label="Ask your assistant" required>

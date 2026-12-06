@@ -44,8 +44,9 @@ def nylas_auth(request: Request, settings: Settings = Depends(get_settings)) -> 
 def oauth_exchange(request: Request, code: str = Query(...), settings: Settings = Depends(get_settings)) -> RedirectResponse:
     try:
         grant_id = nylas_service.exchange_code(code, settings)
-    except Exception:
-        logger.exception("Nylas OAuth code exchange failed")
+    except Exception as exc:
+        # Type only: the message or traceback can contain the code, URLs or tokens.
+        logger.error("Nylas OAuth code exchange failed: %s", type(exc).__name__)
         raise HTTPException(status_code=400, detail="OAuth code exchange failed")
     request.state.session["grant_id"] = grant_id
     return RedirectResponse("/nylas/auth")
@@ -55,8 +56,8 @@ def oauth_exchange(request: Request, code: str = Query(...), settings: Settings 
 def recent_emails(grant_id: str = Depends(get_grant_id)) -> list[EmailObject]:
     try:
         return nylas_service.list_recent_emails(grant_id)
-    except Exception:
-        logger.exception("Fetching recent emails failed")
+    except Exception as exc:
+        logger.error("Fetching recent emails failed: %s", type(exc).__name__)
         raise HTTPException(status_code=500, detail="Could not fetch emails")
 
 
@@ -68,8 +69,8 @@ def send_email(
 ) -> dict[str, Any]:
     try:
         return nylas_service.send_email(grant_id, payload, settings)
-    except Exception:
-        logger.exception("Sending email failed")
+    except Exception as exc:
+        logger.error("Sending email failed: %s", type(exc).__name__)
         raise HTTPException(status_code=500, detail="Could not send email")
 
 
@@ -131,5 +132,6 @@ async def webhook_event(request: Request, settings: Settings = Depends(get_setti
             # Already logged field-by-field; still return 200 so Nylas doesn't retry.
             logger.warning("Ignoring message.created webhook %s with an unexpected payload", event.id)
         else:
-            logger.info("New email id=%s subject=%r thread_id=%s", email.id, email.subject, email.thread_id)
+            # Ids only: never the subject, sender, snippet or body.
+            logger.info("New email id=%s thread_id=%s", email.id, email.thread_id)
     return {"status": "ok"}

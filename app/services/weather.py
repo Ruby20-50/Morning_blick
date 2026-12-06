@@ -42,7 +42,7 @@ WMO_CODES: dict[int, str] = {
     99: "Thunderstorm with heavy hail",
 }
 
-_cache = TTLCache("weather")
+_cache = TTLCache()
 
 
 def fetch_forecast(client: httpx2.Client, settings: Settings) -> Forecast:

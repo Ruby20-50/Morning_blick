@@ -216,4 +216,4 @@ def test_all_four_providers_run_concurrently(fake_client):
     result = briefing.build_briefing(SETTINGS, client=mock_client(slow_http), grant_id=GRANT)
     elapsed = time.monotonic() - started
     assert result.schedule.status == "ok"
-    assert elapsed < 0.9  # sequentially: weather + topstories + vbb + nylas >= 1.2 s
+    assert elapsed < 0.9  # sequentially: weather + topstories + nylas >= 0.9 s

@@ -22,10 +22,10 @@ from app.schemas.briefing import (
     EmailSection,
     NewsSection,
     ScheduleSection,
-    TransportSection,
+    TaskSection,
     WeatherSection,
 )
-from app.services import hackernews, http, nylas_service, vbb, weather
+from app.services import hackernews, http, nylas_service, tasks, weather
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +103,7 @@ def run_providers(providers: Providers, timeout: float) -> dict[str, object]:
 def build_briefing(
     settings: Settings, *, client: httpx2.Client | None = None, grant_id: str | None = None
 ) -> Briefing:
-    """All five providers concurrently; the Nylas SDK is blocking and runs in the same pool."""
+    """All providers concurrently; the Nylas SDK is blocking and runs in the same pool."""
     own_client = client is None
     if own_client:
         client = http.make_http_client(settings)
@@ -111,9 +111,9 @@ def build_briefing(
         providers: Providers = {
             "weather": (lambda: weather.get_weather_section(client, settings), WeatherSection),
             "news": (lambda: hackernews.get_news_section(client, settings), NewsSection),
-            "transport": (lambda: vbb.get_transport_section(client, settings), TransportSection),
             "schedule": (lambda: nylas_service.get_schedule_section(grant_id, settings), ScheduleSection),
             "emails": (lambda: nylas_service.get_email_section(grant_id, settings), EmailSection),
+            "tasks": (lambda: tasks.get_task_section(settings), TaskSection),
         }
         results = run_providers(providers, settings.provider_timeout)
     finally:
@@ -123,8 +123,8 @@ def build_briefing(
     return Briefing(
         date=DateSection(label=today_label(settings)),
         weather=results["weather"],
-        transport=results["transport"],
         news=results["news"],
         schedule=results["schedule"],
         emails=results["emails"],
+        tasks=results["tasks"],
     )

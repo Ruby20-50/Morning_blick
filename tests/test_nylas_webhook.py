@@ -82,6 +82,19 @@ def test_valid_signature_200(make_client, caplog):
     assert SECRET not in caplog.text
 
 
+def test_webhook_log_has_no_subject_address_or_snippet(make_client, caplog):
+    from tests.test_nylas_schemas import sample_email
+
+    obj = sample_email(subject="SECRET-SUBJECT", snippet="SECRET-SNIPPET")
+    obj["from"] = [{"email": "secret.sender@example.com", "name": "SECRET-NAME"}]
+    body = webhook_body(obj)
+    with caplog.at_level(logging.DEBUG):
+        assert post_events(make_client(), body, sign(body)).status_code == 200
+    assert "New email id=msg-1 thread_id=thread-1" in caplog.text
+    for private in ["SECRET-SUBJECT", "SECRET-SNIPPET", "secret.sender@example.com", "SECRET-NAME", "bob@example.com"]:
+        assert private not in caplog.text
+
+
 def test_wrong_signature_401(make_client):
     body = webhook_body()
     response = post_events(make_client(), body, sign(body, "wrong-secret"))

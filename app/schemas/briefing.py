@@ -6,6 +6,7 @@ Every section carries a status:
 - "unavailable": the provider failed (timeout, HTTP error, bad data, not configured)
 """
 
+from datetime import date
 from typing import Literal, Self
 
 from pydantic import BaseModel, Field
@@ -30,10 +31,6 @@ class DateSection(BaseModel):
 
 
 class WeatherSection(_Section):
-    items: list[str] = Field(default_factory=list)
-
-
-class TransportSection(_Section):
     items: list[str] = Field(default_factory=list)
 
 
@@ -67,10 +64,22 @@ class EmailSection(_Section):
     items: list[EmailItem] = Field(default_factory=list)
 
 
+class TaskItem(BaseModel):
+    id: int
+    title: str
+    done: bool = False
+    due_date: date | None = None
+
+
+class TaskSection(_Section):
+    # "unavailable" here means: no database (missing, unreachable or no table).
+    items: list[TaskItem] = Field(default_factory=list)
+
+
 class Briefing(BaseModel):
     date: DateSection
     weather: WeatherSection
-    transport: TransportSection
     news: NewsSection
     schedule: ScheduleSection
     emails: EmailSection
+    tasks: TaskSection

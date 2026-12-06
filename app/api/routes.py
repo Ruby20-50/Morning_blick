@@ -1,15 +1,17 @@
 """HTTP routes for the app."""
 
 from pathlib import Path
-from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from app.api.forms import form_fields
 from app.config import Settings, get_settings
 from app.services.briefing import build_briefing
+from app.services.facts import build_facts
 from app.services.http import is_http_url
+from app.services.tasks import ERROR_MESSAGES as TASK_ERRORS
 
 router = APIRouter()
 templates = Jinja2Templates(directory=Path(__file__).resolve().parents[1] / "templates")
@@ -23,14 +25,15 @@ def index(request: Request, settings: Settings = Depends(get_settings)) -> HTMLR
     session = getattr(request.state, "session", None) or {}
     grant_id = settings.nylas_grant_id or session.get("grant_id")
     briefing = build_briefing(settings, grant_id=grant_id)
-    return templates.TemplateResponse(request, "index.html", {"briefing": briefing})
+    facts = build_facts(briefing.weather, briefing.schedule, briefing.emails)
+    # Only known codes map to a fixed text; anything else in the URL is ignored.
+    task_error = TASK_ERRORS.get(request.query_params.get("task_error", ""))
+    return templates.TemplateResponse(request, "index.html", {"briefing": briefing, "facts": facts, "task_error": task_error})
 
 
 @router.post("/ask")
 async def ask(request: Request) -> dict[str, str]:
-    # Parse the urlencoded form manually to avoid a python-multipart dependency.
-    form = parse_qs((await request.body()).decode())
-    question = form.get("question", [""])[0]
+    question = (await form_fields(request)).get("question", "")
     return {"question": question, "answer": f"You asked: {question}"}
 
 

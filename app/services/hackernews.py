@@ -22,7 +22,7 @@ ITEM_PAGE_URL = "https://news.ycombinator.com/item?id={id}"
 BACKFILL = 5
 MAX_WORKERS = 10
 
-_cache = TTLCache("hackernews")
+_cache = TTLCache()
 
 
 def fetch_top_story_ids(client: httpx2.Client) -> list[int]:

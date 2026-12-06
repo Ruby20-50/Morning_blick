@@ -4,7 +4,7 @@ import os
 from functools import lru_cache
 
 from dotenv import load_dotenv
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 load_dotenv()
 
@@ -32,13 +32,17 @@ class Settings(BaseModel):
     cache_ttl_weather: int = 900  # seconds
     hn_story_count: int = 5
     cache_ttl_hn: int = 600
-    vbb_stop_id: str = "900100003"  # S+U Alexanderplatz Bhf (Berlin)
-    vbb_duration_minutes: int = 30  # look-ahead window for departures
-    vbb_min_delay_minutes: int = 3  # smaller delays are not shown
-    cache_ttl_vbb: int = 60
     cache_ttl_nylas: int = 60
     cache_ttl_emails: int = 60
     database_url: str | None = None  # optional; enables storing webhook notifications
+    done_task_hours: int = 24  # done tasks are deleted this many hours after done_at
+
+    @field_validator("done_task_hours")
+    @classmethod
+    def _done_task_hours_not_negative(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError(f"DONE_TASK_HOURS must be 0 or more (hours after a task is checked off), got {value}")
+        return value
 
 
 @lru_cache
@@ -66,11 +70,8 @@ def get_settings() -> Settings:
         cache_ttl_weather=int(os.getenv("CACHE_TTL_WEATHER") or 900),
         hn_story_count=int(os.getenv("HN_STORY_COUNT") or 5),
         cache_ttl_hn=int(os.getenv("CACHE_TTL_HN") or 600),
-        vbb_stop_id=os.getenv("VBB_STOP_ID") or "900100003",
-        vbb_duration_minutes=int(os.getenv("VBB_DURATION_MINUTES") or 30),
-        vbb_min_delay_minutes=int(os.getenv("VBB_MIN_DELAY_MINUTES") or 3),
-        cache_ttl_vbb=int(os.getenv("CACHE_TTL_VBB") or 60),
         cache_ttl_nylas=int(os.getenv("CACHE_TTL_NYLAS") or 60),
         cache_ttl_emails=int(os.getenv("CACHE_TTL_EMAILS") or 60),
         database_url=os.getenv("DATABASE_URL") or None,
+        done_task_hours=int(os.getenv("DONE_TASK_HOURS") or 24),  # empty value -> 24
     )

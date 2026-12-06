@@ -6,7 +6,8 @@ Field names from the Nylas v3 docs:
 - `when` objects: https://developer.nylas.com/docs/v3/calendar/using-the-events-api/
   plus the SDK's nylas.models.events (Time, Timespan, Date, Datespan).
 
-Everything except `id` is optional and unknown fields are ignored.
+Only the fields the app reads; everything except `id` is optional and unknown
+fields are ignored.
 """
 
 from typing import Literal
@@ -20,11 +21,8 @@ class _NylasModel(BaseModel):
 
 class CalendarObject(_NylasModel):
     id: str
-    name: str | None = None
     is_primary: bool | None = None
     is_owned_by_user: bool | None = None
-    read_only: bool | None = None
-    timezone: str | None = None
 
 
 class EventWhen(_NylasModel):
@@ -33,12 +31,9 @@ class EventWhen(_NylasModel):
     object: Literal["time", "timespan", "date", "datespan"] | str | None = None
     # time: a single point in time
     time: int | None = None
-    timezone: str | None = None
     # timespan: start/end as Unix seconds
     start_time: int | None = None
     end_time: int | None = None
-    start_timezone: str | None = None
-    end_timezone: str | None = None
     # date: one all-day date (ISO 8601)
     date: str | None = None
     # datespan: all-day range; end_date is the day *after* the last day (exclusive)
@@ -48,8 +43,6 @@ class EventWhen(_NylasModel):
 
 class CalendarEvent(_NylasModel):
     id: str
-    calendar_id: str | None = None
     title: str | None = None
     status: str | None = None  # "confirmed", "tentative", "cancelled"
-    busy: bool | None = None
     when: EventWhen | None = None

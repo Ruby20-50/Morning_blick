@@ -197,3 +197,38 @@ def test_client_factory_requires_key(monkeypatch):
     with pytest.raises(RuntimeError):
         nylas_service.get_nylas_client()
     nylas_service.get_nylas_client.cache_clear()
+
+
+# --- failing Nylas calls log the exception type only -------------------------
+
+PRIVATE_ERROR = "token sk-SECRET-1 for alice@example.com rejected at https://api.us.nylas.com/v3/grants/g"
+
+
+@pytest.mark.parametrize(
+    "call, request_args, expected",
+    [
+        ("auth.exchange_code_for_token", ("get", "/oauth/exchange", {"params": {"code": "SECRET-CODE"}}),
+         "Nylas OAuth code exchange failed: RuntimeError"),
+        ("messages.list", ("get", "/nylas/recent-emails", {}), "Fetching recent emails failed: RuntimeError"),
+        ("messages.send", ("post", "/nylas/send-email",
+                           {"json": {"subject": "SECRET-SUBJECT", "body": "SECRET-BODY", "to_email": "bob@example.com"}}),
+         "Sending email failed: RuntimeError"),
+    ],
+    ids=["oauth-exchange", "recent-emails", "send-email"],
+)
+def test_failing_nylas_call_logs_only_the_exception_type(fake_client, make_client, caplog, call, request_args, expected):
+    target = fake_client
+    for part in call.split("."):
+        target = getattr(target, part)
+    target.side_effect = RuntimeError(PRIVATE_ERROR)
+    method, path, kwargs = request_args
+    with caplog.at_level(logging.DEBUG):
+        getattr(make_client(nylas_grant_id="g"), method)(path, **kwargs)
+    # The app's own log records only (the test client logs its request URL separately).
+    app_records = [r for r in caplog.records if r.name.startswith("app.")]
+    app_log = "\n".join(r.getMessage() for r in app_records)
+    assert expected in app_log
+    for private in ["sk-SECRET-1", "alice@example.com", "https://", "SECRET-CODE", "SECRET-SUBJECT", "SECRET-BODY",
+                    "bob@example.com"]:
+        assert private not in app_log
+    assert all(record.exc_info is None for record in app_records)  # no traceback

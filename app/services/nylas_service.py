@@ -96,18 +96,18 @@ def send_email(grant_id: str, payload: EmailRequest, settings: Settings) -> dict
 
 MAX_PAGES = 5  # pagination safety net (default page size is 50)
 
-_events_cache = TTLCache("nylas_events")
+_events_cache = TTLCache()
 
 
 class NylasNotConfiguredError(RuntimeError):
     """No API key or no grant: the schedule and Emails cards show "unavailable"."""
 
 
-def _list_all(list_page, max_pages: int = MAX_PAGES) -> list[dict[str, Any]]:
+def _list_all(list_page) -> list[dict[str, Any]]:
     """Follow next_cursor; `list_page(page_token)` returns an SDK ListResponse."""
     items: list[dict[str, Any]] = []
     token = None
-    for _ in range(max_pages):
+    for _ in range(MAX_PAGES):
         response = list_page(token)
         items.extend(_drop_none(obj.to_dict()) for obj in response.data or [])
         token = response.next_cursor
@@ -272,7 +272,7 @@ EMAIL_INBOX = "INBOX"
 EMAIL_FIELDS = "id,grant_id,from,subject,snippet,date,unread"
 SENDER_MAX, SUBJECT_MAX, SNIPPET_MAX = 40, 80, 120
 
-_emails_cache = TTLCache("nylas_emails")
+_emails_cache = TTLCache()
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -316,13 +316,13 @@ def to_email_entry(raw: dict[str, Any]) -> tuple[int, EmailItem] | None:
     return timestamp, item
 
 
-def list_inbox_emails(grant_id: str, settings: Settings, now: datetime | None = None) -> list[EmailItem]:
+def list_inbox_emails(grant_id: str, settings: Settings) -> list[EmailItem]:
     """Up to EMAIL_COUNT inbox messages received in the last 24 hours, newest first.
 
     One request, no message bodies. Messages older than the window are dropped here
     too, in case the provider ignores the filter.
     """
-    now = now or now_in(ZoneInfo(settings.timezone))
+    now = now_in(ZoneInfo(settings.timezone))
     cutoff = int(now.timestamp()) - EMAIL_WINDOW_SECONDS
     response = get_nylas_client().messages.list(
         grant_id,
