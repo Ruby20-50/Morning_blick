@@ -40,3 +40,20 @@ def test_negative_done_task_hours_stops_startup(env):
     env(DONE_TASK_HOURS="-3")
     with pytest.raises(ValidationError, match="DONE_TASK_HOURS"):
         create_app()
+
+
+def test_model_settings_defaults_and_empty_values(env, monkeypatch):
+    for key in ["MODEL_NAME", "OLLAMA_URL", "MODEL_TIMEOUT"]:
+        monkeypatch.delenv(key, raising=False)
+    settings = env()()
+    assert (settings.model_name, settings.ollama_url, settings.model_timeout) == (
+        None, "http://localhost:11434", 120.0)
+    settings = env(MODEL_NAME="", OLLAMA_URL="", MODEL_TIMEOUT="")()  # keys present, no values
+    assert (settings.model_name, settings.ollama_url, settings.model_timeout) == (
+        None, "http://localhost:11434", 120.0)
+
+
+def test_model_settings_from_environment(env):
+    settings = env(MODEL_NAME=" tiny-model ", OLLAMA_URL="http://127.0.0.1:11500/", MODEL_TIMEOUT="300")()
+    assert (settings.model_name, settings.ollama_url, settings.model_timeout) == (
+        "tiny-model", "http://127.0.0.1:11500", 300.0)

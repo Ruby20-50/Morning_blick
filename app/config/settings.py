@@ -36,6 +36,10 @@ class Settings(BaseModel):
     cache_ttl_emails: int = 60
     database_url: str | None = None  # optional; enables storing webhook notifications
     done_task_hours: int = 24  # done tasks are deleted this many hours after done_at
+    # Local language model (Ollama). No model name means "not configured".
+    model_name: str | None = None
+    ollama_url: str = "http://localhost:11434"
+    model_timeout: float = 120.0  # seconds; CPU-only models are slow, the first call loads the model
 
     @field_validator("done_task_hours")
     @classmethod
@@ -74,4 +78,7 @@ def get_settings() -> Settings:
         cache_ttl_emails=int(os.getenv("CACHE_TTL_EMAILS") or 60),
         database_url=os.getenv("DATABASE_URL") or None,
         done_task_hours=int(os.getenv("DONE_TASK_HOURS") or 24),  # empty value -> 24
+        model_name=(os.getenv("MODEL_NAME") or "").strip() or None,
+        ollama_url=(os.getenv("OLLAMA_URL") or "http://localhost:11434").rstrip("/"),
+        model_timeout=float(os.getenv("MODEL_TIMEOUT") or 120),
     )

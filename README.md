@@ -41,6 +41,7 @@ card shows "Currently unavailable", or its Facts line says "unavailable".
 morning_blick/
 ├── app/                          # the application package
 │   ├── main.py                   # create_app(): FastAPI app, session middleware, routers; main() entry point
+│   ├── ai_models/client.py       # calls to the language model (local Ollama): ask(), ModelError
 │   ├── api/
 │   │   ├── routes.py             # start page, /ask, /health
 │   │   ├── nylas_routes.py       # Nylas OAuth, email and webhook routes
@@ -65,6 +66,7 @@ morning_blick/
 │   │   ├── tasks.py              # manual tasks: validation, database operations, 24 h cleanup, "Tasks" section
 │   │   └── nylas_webhook.py      # webhook signature check (HMAC-SHA256)
 │   ├── scripts/create_webhook.py # one-off script that registers the Nylas webhook
+│   ├── scripts/try_model.py      # ask the local model one question from the terminal
 │   ├── templates/index.html      # start page
 │   └── notebooks/                # exploration notebooks (not used by the running app)
 ├── docs/cloudflared-config.example.yml   # tunnel config that exposes only /events
@@ -186,6 +188,58 @@ reset (which deletes all data) applies them again.
 
 API docs: http://127.0.0.1:8000/docs
 
+## Local model (Ollama)
+
+The app talks to a language model only through `app/ai_models/client.py`
+(`ask(system, user)`), using the `ollama` Python package (0.6.5) and a local Ollama server.
+The page does not use it yet. There is no API key for local use.
+
+One-time setup (inside WSL Ubuntu, option (a) below):
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh   # install Ollama (official Linux install command)
+ollama pull <model>              # download a model; on a CPU-only machine pick a small one
+ollama list                      # the NAME column shows what you can use
+# in .env: MODEL_NAME=<a name from ollama list>   (OLLAMA_URL and MODEL_TIMEOUT can stay default)
+uv run python -m app.scripts.try_model "What should I do first today?"   # prints the answer
+```
+
+On failure the script prints one plain sentence instead, for example "The model is not
+configured: …" (no `MODEL_NAME`, or the model is not pulled) or "The model server is
+unreachable: …" (Ollama is not running at `OLLAMA_URL`). The app logs one line per failed
+call: `model call failed: code=timeout error=ReadTimeout status=- elapsed=120.0s`, never
+the prompt, the answer, the model's error text or the server address.
+
+**Speed:** a CPU-only model is slow, and the first call after Ollama starts is slower
+still, because it loads the model into memory (Ollama keeps it loaded for 5 minutes by
+default). If calls end with "did not answer in time", raise `MODEL_TIMEOUT` in `.env`
+(seconds, default 120).
+
+How the app reaches Ollama (the app runs in WSL Ubuntu):
+
+- **(a) Ollama inside the same WSL Ubuntu (recommended).** The app reaches it at
+  `http://localhost:11434`, the default `OLLAMA_URL`. Ollama binds 127.0.0.1:11434 by
+  default, so it is not reachable from the network. Memory: WSL 2 gets
+  "50% of total memory on Windows" by default (Microsoft's `.wslconfig` docs); raise it
+  with `memory=…GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, then `wsl --shutdown`.
+  Docker Desktop (the Postgres container) also runs on WSL 2 *(unverified: whether its
+  memory counts against the same limit; Docker's WSL page does not say)*. *Unverified:*
+  whether the install script starts Ollama as a service inside WSL (that needs systemd
+  in WSL); if `ollama list` says it cannot connect, start the server with `ollama serve`
+  in a second terminal.
+- **(b) Ollama installed on Windows.** Its API is at `http://localhost:11434` on Windows
+  (Ollama's Windows docs). From WSL, `localhost` reaches it only with WSL **mirrored
+  networking** (`networkingMode=mirrored` under `[wsl2]` in `.wslconfig`, Windows 11 22H2
+  or later; Microsoft's WSL networking docs). In the default NAT mode you would need the
+  Windows host IP *and* make Ollama listen beyond 127.0.0.1 with `OLLAMA_HOST=0.0.0.0`,
+  which also exposes it to your local network (Microsoft warns that binding 0.0.0.0
+  "will allow connections from your LAN"); do not do that. *Unverified:* how mirrored
+  mode interacts with Docker Desktop on this machine.
+
+Sources: ollama-python README (github.com/ollama/ollama-python), Ollama docs
+(docs.ollama.com: api/chat, faq, windows, linux), Microsoft WSL docs (networking,
+wsl-config).
+
 ## Configuration (`.env`)
 
 | Variable | Purpose |
@@ -205,6 +259,9 @@ API docs: http://127.0.0.1:8000/docs
 | `HTTP_TIMEOUT`, `PROVIDER_TIMEOUT` | Seconds per HTTP request (5) and per card provider (8) |
 | `WEATHER_LATITUDE`, `WEATHER_LONGITUDE`, `WEATHER_TIMEZONE` | Weather location, default Berlin |
 | `HN_STORY_COUNT` | Number of Hacker News stories, default 5 |
+| `MODEL_NAME` | Local model to use, a name from `ollama list` (see [Local model (Ollama)](#local-model-ollama)). Empty means not configured: every model call fails with "not configured" before any network request |
+| `OLLAMA_URL` | Address of the Ollama server, default `http://localhost:11434`. Never logged |
+| `MODEL_TIMEOUT` | Seconds one model call may take, default 120 (CPU-only models are slow; the first call also loads the model). An empty value uses the default |
 | `DONE_TASK_HOURS` | Hours after which a done task is deleted, default 24 (see [Tasks](#tasks)); open tasks are never deleted automatically. An empty value means 24; a negative value stops the app at startup with `DONE_TASK_HOURS must be 0 or more …` |
 | `CACHE_TTL_WEATHER`, `CACHE_TTL_HN`, `CACHE_TTL_NYLAS`, `CACHE_TTL_EMAILS` | Cache lifetimes in seconds (900, 600, 60, 60); `CACHE_TTL_NYLAS` is for the schedule card, `CACHE_TTL_EMAILS` for the Emails card |
 
