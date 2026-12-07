@@ -1,7 +1,28 @@
+# Local Postgres for Morning Blick. Run by hand from this folder (see README,
+# "Database (Docker Compose)"). Values come from .env; there are no defaults for
+# the user, password or database name, so compose stops with a clear message if one
+# is missing.
 services:
-  setup-check:
-    image: python:3.14-slim
-    command:
-      - python
-      - -c
-      - print("Docker is ready for morning blick!")
+  postgres:
+    # Major version pinned; minor updates arrive with `docker compose pull`.
+    image: postgres:17
+    environment:
+      # Only these three values are passed into the container, not the whole .env.
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    ports:
+      # 127.0.0.1 only: reachable from this machine, not from the network.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # $$ = evaluated inside the container, with the container's own variables.
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  postgres_data:

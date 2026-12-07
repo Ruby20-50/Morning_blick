@@ -69,7 +69,7 @@ morning_blick/
 │   └── notebooks/                # exploration notebooks (not used by the running app)
 ├── docs/cloudflared-config.example.yml   # tunnel config that exposes only /events
 ├── tests/                        # pytest tests, fully offline; fixtures/ holds hand-written JSON
-├── docker-compose.yml            # only a Docker setup check for now (no app or database service)
+├── docker-compose.yml            # local Postgres 17 (one service, bound to 127.0.0.1, named volume)
 ├── .env.example                  # copy to .env and fill in
 └── pyproject.toml
 ```
@@ -96,6 +96,77 @@ database" and the task forms redirect back with that message.
 
 Tables are created only at startup. If the database was unreachable when the app started,
 restart the app once it is reachable again.
+
+## Database (Docker Compose)
+
+`docker-compose.yml` runs one local Postgres 17 (official `postgres:17` image). Its data
+lives in the named volume `postgres_data`, so it survives restarts. The port is published
+on `127.0.0.1` only, so the database is not reachable from the network. Run every command
+below from the `morning_blick/` folder; compose reads `.env` from there.
+
+One-time setup:
+
+```bash
+# 1. In .env, set (letters and digits only in the password):
+#      POSTGRES_USER=blick
+#      POSTGRES_PASSWORD=<a long password of letters and digits>
+#      POSTGRES_DB=morning_blick
+#      POSTGRES_PORT=5432
+#      DATABASE_URL=postgresql+psycopg://blick:<the same password>@127.0.0.1:5432/morning_blick
+docker compose up -d             # start Postgres in the background
+docker compose ps                # STATUS must say "(healthy)" (takes a few seconds)
+```
+
+`DATABASE_URL` must point to host `127.0.0.1` and the published port (`POSTGRES_PORT`),
+with the same user, password and database name. If the password contains anything other
+than letters and digits, those characters must be URL-encoded in `DATABASE_URL` (for
+example `@` as `%40`). The app creates its tables (`processed_webhooks`, `app_meta`,
+`tasks`) itself at startup. If Postgres was not running when the app started, restart the
+app.
+
+If port 5432 is already in use on your machine, set `POSTGRES_PORT` to a free port (for
+example 5433), use the same port in `DATABASE_URL`, and run `docker compose up -d` again.
+
+Daily use:
+
+```bash
+docker compose up -d             # start
+docker compose stop              # stop (data is kept)
+docker compose logs -f postgres  # follow the logs (Ctrl+C to leave)
+```
+
+Backup and restore (they run inside the container, so the client version matches the
+server; the container's own `POSTGRES_USER` and `POSTGRES_DB` are used):
+
+```bash
+# Backup to backup.sql in this folder (it contains your tasks: keep it out of git)
+docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' > backup.sql
+
+# Restore from backup.sql (replaces the tables in the dump)
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' < backup.sql
+```
+
+Check by hand that the tables exist (after the app has started once with `DATABASE_URL`
+set):
+
+```bash
+# Lists app_meta, processed_webhooks and tasks
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"'
+
+# created_at must show the type "timestamp with time zone" (= timestamptz)
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\d tasks" -c "\d app_meta"'
+```
+
+Reset:
+
+```bash
+# WARNING: deletes the volume and with it ALL data (tasks, webhook ids). Make a backup first.
+docker compose down -v
+```
+
+The user, password and database name are applied only when the volume is created the
+first time. Changing them in `.env` later has no effect on an existing volume; only a
+reset (which deletes all data) applies them again.
 
 ### Tasks
 
@@ -128,6 +199,7 @@ API docs: http://127.0.0.1:8000/docs
 | `APP_BASE_URL` | Base URL of this app, default `http://localhost:8000` |
 | `SERVER_URL` | Public `https://` URL of the tunnel, used for the webhook |
 | `NYLAS_WEBHOOK_SECRET` | Secret printed by `create_webhook`; required to accept webhooks |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT` | Read only by `docker-compose.yml` for the local Postgres (see [Database (Docker Compose)](#database-docker-compose)). User, password and database name are required there; `POSTGRES_PORT` is the host port on 127.0.0.1, default 5432. The app itself reads only `DATABASE_URL` |
 | `DATABASE_URL` | Optional. SQLAlchemy URL of a Postgres database, format `postgresql+psycopg://<user>:<password>@<host>:<port>/<database>` (psycopg 3 driver). Needed only for webhook storage (see below) and the `app_meta` table; without it the app runs and nothing is stored |
 | `TIMEZONE` | Time zone for "today" and event times, default `Europe/Berlin` |
 | `HTTP_TIMEOUT`, `PROVIDER_TIMEOUT` | Seconds per HTTP request (5) and per card provider (8) |
@@ -139,9 +211,8 @@ API docs: http://127.0.0.1:8000/docs
 The schedule and Emails cards use `NYLAS_API_KEY` plus `NYLAS_GRANT_ID` or the signed-in session;
 without them it shows "Currently unavailable".
 
-`OPENAI_API_KEY`, the lowercase `database_user`, `database_host`, `database_port` and
-`database` entries, and the `SUPABASE_*` / `NEXT_PUBLIC_SUPABASE_*` entries in
-`.env.example` are not read by the app; only `DATABASE_URL` is.
+The `SUPABASE_*` / `NEXT_PUBLIC_SUPABASE_*` entries in `.env.example` are not read by the
+app; it reaches any Postgres, Supabase included, through `DATABASE_URL` only.
 
 ## Endpoints
 
@@ -335,8 +406,9 @@ Last verified on 2026-11-16:
   new columns on an existing `processed_webhooks` table) is not applied automatically.
 - **Duplicates can slip through:** if the database is down, a repeated delivery is
   processed again. Rows are never deleted, so the table keeps growing.
-- **No database service in `docker-compose.yml`:** Postgres has to run elsewhere
-  (for example Supabase).
+- **Local Postgres only via Docker Compose:** `docker-compose.yml` runs the database, not
+  the app. Postgres can also run elsewhere (for example Supabase); then `DATABASE_URL`
+  points there.
 
 ## Tutorials used to finish this project
 
