@@ -57,6 +57,14 @@
       padding: 12px 20px; font: inherit; border: 1px solid #1f1f1f; border-radius: 10px;
       background: #1f1f1f; color: #fff; cursor: pointer;
     }
+    /* Today's plan: full-width card above the grid. */
+    .plan { margin-bottom: 16px; }
+    .plan h3 { margin: 10px 0 4px; font-size: 0.875rem; color: #666; }
+    .plan p { margin: 0 0 6px; }
+    .plan .plan-made { color: #666; font-size: 0.875rem; }
+    .plan form { margin-top: 10px; }
+    .plan .plan-interests input[type="text"] { padding: 8px 10px; }
+    .plan .plan-interests button { padding: 8px 16px; background: #fff; color: #1f1f1f; }
     footer { margin-top: 20px; color: #666; font-size: 0.875rem; }
     footer a { color: inherit; }
     @media (max-width: 640px) {
@@ -86,8 +94,41 @@
   </section>
   {% endmacro %}
 
+  {# Today's plan: one structured model call (app/ai_models/plan.py), made from exactly
+     the lines of the Facts card below. Error texts are fixed; no model text appears here. #}
+  <section class="card plan" id="plan">
+    <h2>Today's plan</h2>
+    {% if plan_error %}<p class="task-error" role="alert">{{ plan_error }}</p>{% endif %}
+    {% set plan = briefing.plan %}
+    {% if plan.status == "unavailable" %}
+      <p class="empty">Plans need the database</p>
+    {% else %}
+      {% if plan.status == "ok" %}
+        <p class="plan-outfit"><strong>Outfit:</strong> {{ plan.outfit }}</p>
+        {% if plan.bring %}<h3>Bring</h3><ul class="plan-bring">{% for item in plan.bring %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}
+        {% if plan.notes %}<h3>Notes</h3><ul class="plan-notes">{% for note in plan.notes %}<li>{{ note }}</li>{% endfor %}</ul>{% endif %}
+        {% if plan.news %}<h3>News for you</h3><ul class="plan-news">{% for item in plan.news %}<li>
+          {%- if item.url is http_url -%}
+            <a href="{{ item.url }}" rel="noopener noreferrer" target="_blank">{{ item.title }}</a>
+          {%- else -%}{{ item.title }}{%- endif -%}
+        </li>{% endfor %}</ul>{% endif %}
+        <p class="plan-mood">{{ plan.mood_note }}</p>
+        <p class="plan-made">Made at {{ plan.made_at }} with {{ plan.model_name }}</p>
+      {% else %}
+        <p class="empty">No plan yet</p>
+      {% endif %}
+      <form action="/plan" method="post">
+        <button type="submit">Make today's plan</button>
+      </form>
+      <form action="/plan/interests" method="post" class="plan-interests">
+        <input type="text" name="interests" maxlength="300" value="{{ plan.interests or '' }}" placeholder="Your interests (for example: Python, cycling, local news)" aria-label="Your interests">
+        <button type="submit">Save interests</button>
+      </form>
+    {% endif %}
+  </section>
+
   <div class="grid">
-    {# One plain list built by services/facts.py; an unavailable source says so on its own line. #}
+    {# build_facts(): exactly the lines the plan model receives; an unavailable source says so. #}
     <section class="card facts">
       <h2>Facts for today's plan</h2>
       <ul>{% for fact in facts %}<li>{{ fact }}</li>{% endfor %}</ul>

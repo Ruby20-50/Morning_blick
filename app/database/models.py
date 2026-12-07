@@ -1,5 +1,6 @@
-"""SQLAlchemy models: webhook ids, app metadata and the user's own tasks. Never email
-subjects, snippets, bodies or addresses."""
+"""SQLAlchemy models: webhook ids, app metadata, the user's own tasks and daily plans.
+Never email subjects, snippets, bodies or addresses, and never the facts or prompts
+given to the model."""
 
 from datetime import date, datetime, timezone
 
@@ -26,7 +27,7 @@ class ProcessedWebhook(Base):
 
 
 class AppMeta(Base):
-    """Small key/value table for app metadata (e.g. a schema marker). No user content."""
+    """Small key/value table: app metadata and the user's "interests" text (max 300)."""
 
     __tablename__ = "app_meta"
 
@@ -47,3 +48,16 @@ class Task(Base):
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DailyPlanRecord(Base):
+    """One validated plan per day; a new plan for the same day replaces the old one.
+    Only the plan the model returned (as JSON), never the facts or the prompt."""
+
+    __tablename__ = "daily_plans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    plan_date: Mapped[date] = mapped_column(Date, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    model_name: Mapped[str] = mapped_column(String(100))
+    plan_json: Mapped[str] = mapped_column(Text)

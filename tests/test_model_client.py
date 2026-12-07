@@ -1,4 +1,4 @@
-"""app/ai_models/client.py: the basic model call. Offline: ollama.Client is replaced by
+"""app/ai_models/client.py: the basic and the structured model call. Offline: ollama.Client is replaced by
 a fake; no test ever builds a real client or reaches a server."""
 
 import importlib
@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import httpx
 import ollama
 import pytest
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.ai_models import client
 from app.config import Settings
@@ -133,6 +134,45 @@ def test_success_logs_nothing_with_prompt_or_answer(use, caplog):
         client.ask(SYSTEM, PROMPT)
     for private in ["SECRET-PROMPT", "SECRET-SYSTEM", "SECRET-ANSWER", "SECRET-HOST"]:
         assert private not in caplog.text
+
+
+# --- ask_structured -------------------------------------------------------------
+
+class Small(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    word: str = Field(max_length=10)
+
+
+def test_structured_returns_the_validated_object_and_sends_the_schema(use):
+    fake = use(FakeClient(answer('{"word": "hello"}')))
+    assert client.ask_structured(SYSTEM, PROMPT, Small) == Small(word="hello")
+    (call,) = fake.calls
+    assert call["format"] == Small.model_json_schema()
+    assert call["options"] == {"temperature": 0} and call["stream"] is False
+    assert call["messages"] == [{"role": "system", "content": SYSTEM}, {"role": "user", "content": PROMPT}]
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["SECRET-ANSWER not json", '{"word": "SECRET-ANSWER"', '{"word": "SECRET-ANSWER-far-too-long"}',
+     '{"word": "ok", "SECRET-ANSWER": 1}', '{"other": "SECRET-ANSWER"}'],
+    ids=["not-json", "broken-json", "too-long", "extra-field", "missing-field"],
+)
+def test_structured_invalid_answer_is_bad_answer_without_its_text(use, caplog, content):
+    use(FakeClient(answer(content)))
+    with caplog.at_level(logging.DEBUG), pytest.raises(client.ModelError) as info:
+        client.ask_structured(SYSTEM, PROMPT, Small)
+    assert info.value.code == "bad_answer" and str(info.value) == client.ERROR_MESSAGES["bad_answer"]
+    assert "model call failed: code=bad_answer error=ValidationError status=- elapsed=" in caplog.text
+    assert "SECRET-ANSWER" not in caplog.text and "SECRET-PROMPT" not in caplog.text
+    assert info.value.__cause__ is None and info.value.__suppress_context__
+
+
+def test_structured_passes_transport_errors_through(use):
+    use(FakeClient(raises=ConnectionError("SECRET-HOST")))
+    with pytest.raises(client.ModelError) as info:
+        client.ask_structured(SYSTEM, PROMPT, Small)
+    assert info.value.code == "unreachable"
 
 
 def test_importing_the_module_makes_no_call(monkeypatch):

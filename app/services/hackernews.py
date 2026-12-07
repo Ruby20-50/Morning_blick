@@ -54,7 +54,7 @@ def to_news_item(item: HNItem | None) -> NewsItem | None:
     if not title:
         return None
     url = item.url if is_http_url(item.url) else ITEM_PAGE_URL.format(id=item.id)
-    return NewsItem(title=title, url=url)
+    return NewsItem(id=item.id, title=title, url=url)
 
 
 def get_news_section(client: httpx2.Client, settings: Settings) -> NewsSection:

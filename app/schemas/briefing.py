@@ -35,6 +35,7 @@ class WeatherSection(_Section):
 
 
 class NewsItem(BaseModel):
+    id: int  # Hacker News item id; offered to the plan model and stored in its picks
     title: str
     url: str | None = None
 
@@ -76,6 +77,25 @@ class TaskSection(_Section):
     items: list[TaskItem] = Field(default_factory=list)
 
 
+class PlanSection(BaseModel):
+    """Today's plan card. "unavailable": no database; "empty": no plan for today yet."""
+
+    status: Status = "empty"
+    interests: str | None = None
+    outfit: str = ""
+    bring: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+    news_picks: list[int] = Field(default_factory=list)
+    news: list[NewsItem] = Field(default_factory=list)  # the picks, resolved for display
+    mood_note: str = ""
+    made_at: str = ""  # "08:12", local time
+    model_name: str = ""
+
+    @classmethod
+    def unavailable(cls) -> Self:
+        return cls(status="unavailable")
+
+
 class Briefing(BaseModel):
     date: DateSection
     weather: WeatherSection
@@ -83,3 +103,4 @@ class Briefing(BaseModel):
     schedule: ScheduleSection
     emails: EmailSection
     tasks: TaskSection
+    plan: PlanSection

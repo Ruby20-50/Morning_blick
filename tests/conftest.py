@@ -1,7 +1,12 @@
 """Shared test setup: no test may reach the network, and caches start empty."""
 
 import json
+import os
 from pathlib import Path
+
+# Before any app import (app.main builds the app at import time): TestClient sends
+# "Host: testserver", which the host check must accept in tests. Overrides .env.
+os.environ["ALLOWED_HOSTS"] = "127.0.0.1,localhost,testserver"
 
 import httpx2
 import pytest

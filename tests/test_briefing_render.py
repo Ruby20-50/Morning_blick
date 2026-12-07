@@ -13,6 +13,7 @@ from app.schemas.briefing import (
     TaskSection,
     NewsItem,
     NewsSection,
+    PlanSection,
     ScheduleItem,
     ScheduleSection,
     WeatherSection,
@@ -36,8 +37,8 @@ def sentinel_briefing() -> Briefing:
         weather=WeatherSection.from_items(["SENTINEL-WEATHER-1", "SENTINEL-WEATHER-2"]),
         news=NewsSection.from_items(
             [
-                NewsItem(title="SENTINEL-NEWS-LINK", url="https://example.com/story"),
-                NewsItem(title="SENTINEL-NEWS-NOLINK"),
+                NewsItem(id=101, title="SENTINEL-NEWS-LINK", url="https://example.com/story"),
+                NewsItem(id=102, title="SENTINEL-NEWS-NOLINK"),
             ]
         ),
         schedule=ScheduleSection.from_items(
@@ -50,6 +51,7 @@ def sentinel_briefing() -> Briefing:
             [EmailItem(sender="SENTINEL-SENDER", subject="SENTINEL-SUBJECT")]
         ),
         tasks=TaskSection.from_items([]),
+        plan=PlanSection(),
     )
 
 
@@ -69,7 +71,8 @@ def test_sentinels_render_and_placeholders_do_not(monkeypatch):
     html = render(monkeypatch, sentinel_briefing())
     for sentinel in [
         "SENTINEL-DATE",
-        "Weather: SENTINEL-WEATHER-1; SENTINEL-WEATHER-2",
+        "Weather: SENTINEL-WEATHER-1",
+        "Weather: SENTINEL-WEATHER-2",
         "SENTINEL-NEWS-LINK",
         "SENTINEL-NEWS-NOLINK",
         "09:00 SENTINEL-EVENT",
@@ -84,25 +87,32 @@ def test_sentinels_render_and_placeholders_do_not(monkeypatch):
     assert 'class="card weather"' not in html
 
 
-def test_facts_card_lists_values_and_counts_only(monkeypatch):
-    facts = card_html(render(monkeypatch, sentinel_briefing()), "facts")
-    assert "<h2>Facts for today's plan</h2>" in facts
+def test_facts_card_shows_exactly_the_build_facts_lines(monkeypatch):
+    from app.services.facts import build_facts
+
+    briefing = sentinel_briefing()
+    facts = card_html(render(monkeypatch, briefing), "facts")
+    assert "<h2>Facts for today&#39;s plan</h2>" in facts or "<h2>Facts for today's plan</h2>" in facts
     assert "SENTINEL-DATE" not in facts  # the date is in the page header only
-    assert facts.count("<li>") == 3
-    assert "<li>Weather: SENTINEL-WEATHER-1; SENTINEL-WEATHER-2</li>" in facts
-    assert "<li>Appointments today: 2</li>" in facts
+    assert facts.count("<li>") == len(build_facts(briefing))
+    for line in build_facts(briefing):
+        assert f"<li>{line}</li>" in facts
+    assert "<li>Appointment: 09:00 SENTINEL-EVENT</li>" in facts
+    assert "<li>News 101: SENTINEL-NEWS-LINK</li>" in facts
+    # Emails: the count only, never the sender or subject.
     assert "<li>New emails (last 24 h): 1</li>" in facts
-    # Counts only: the content of the other cards is not repeated here.
-    for content in ["SENTINEL-EVENT", "SENTINEL-ALLDAY", "SENTINEL-SENDER", "SENTINEL-SUBJECT", "SENTINEL-NEWS"]:
-        assert content not in facts
+    assert "SENTINEL-SENDER" not in facts and "SENTINEL-SUBJECT" not in facts
 
 
 @pytest.mark.parametrize(
     "field, line",
     [
         ("weather", "Weather: unavailable"),
-        ("schedule", "Appointments today: unavailable"),
+        ("schedule", "Appointments: unavailable"),
         ("emails", "New emails (last 24 h): unavailable"),
+        ("news", "News: unavailable"),
+        ("tasks", "Open tasks: unavailable"),
+        ("plan", "Interests: unavailable"),
     ],
 )
 def test_facts_line_says_unavailable(monkeypatch, field, line):
@@ -110,8 +120,7 @@ def test_facts_line_says_unavailable(monkeypatch, field, line):
     section_cls = type(getattr(briefing, field))
     setattr(briefing, field, section_cls.unavailable())
     facts = card_html(render(monkeypatch, briefing), "facts")
-    assert f"<li>{line}</li>" in facts
-    assert facts.count("<li>") == 3  # the line stays, nothing disappears
+    assert f"<li>{line}</li>" in facts  # the line stays, nothing disappears
     assert "Currently unavailable" not in facts
 
 
@@ -128,7 +137,7 @@ def test_news_link_has_safe_rel(monkeypatch):
 )
 def test_non_http_urls_are_not_linked(monkeypatch, url):
     briefing = sentinel_briefing()
-    briefing.news = NewsSection.from_items([NewsItem(title="SENTINEL-BADLINK", url=url)])
+    briefing.news = NewsSection.from_items([NewsItem(id=103, title="SENTINEL-BADLINK", url=url)])
     news = card_html(render(monkeypatch, briefing), "news")
     assert "SENTINEL-BADLINK" in news
     assert "<a " not in news
@@ -136,7 +145,7 @@ def test_non_http_urls_are_not_linked(monkeypatch, url):
 
 def test_external_text_is_autoescaped(monkeypatch):
     briefing = sentinel_briefing()
-    briefing.news = NewsSection.from_items([NewsItem(title="<script>alert(1)</script>")])
+    briefing.news = NewsSection.from_items([NewsItem(id=104, title="<script>alert(1)</script>")])
     briefing.weather = WeatherSection.from_items(['<img src=x onerror="x">'])
     html = render(monkeypatch, briefing)
     assert "<script>alert(1)</script>" not in html
@@ -182,7 +191,8 @@ def test_default_page_without_network():
     # while the date, form and footer still render.
     html = client.get("/").text
     facts = card_html(html, "facts")
-    for line in ["Weather: unavailable", "Appointments today: unavailable", "New emails (last 24 h): unavailable"]:
+    for line in ["Weather: unavailable", "Appointments: unavailable", "New emails (last 24 h): unavailable",
+                 "News: unavailable", "Open tasks: unavailable", "Interests: unavailable"]:
         assert f"<li>{line}</li>" in facts
     assert "Berlin updates" not in html
     assert "Currently unavailable" in card_html(html, "tasks")

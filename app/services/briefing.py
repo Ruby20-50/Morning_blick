@@ -21,11 +21,12 @@ from app.schemas.briefing import (
     DateSection,
     EmailSection,
     NewsSection,
+    PlanSection,
     ScheduleSection,
     TaskSection,
     WeatherSection,
 )
-from app.services import hackernews, http, nylas_service, tasks, weather
+from app.services import hackernews, http, nylas_service, plans, tasks, weather
 
 logger = logging.getLogger(__name__)
 
@@ -114,12 +115,15 @@ def build_briefing(
             "schedule": (lambda: nylas_service.get_schedule_section(grant_id, settings), ScheduleSection),
             "emails": (lambda: nylas_service.get_email_section(grant_id, settings), EmailSection),
             "tasks": (lambda: tasks.get_task_section(settings), TaskSection),
+            "plan": (lambda: plans.get_plan_section(settings), PlanSection),
         }
         results = run_providers(providers, settings.provider_timeout)
     finally:
         if own_client:
             client.close()
 
+    plan = results["plan"]
+    plan.news = plans.picked_news(plan.news_picks, results["news"])
     return Briefing(
         date=DateSection(label=today_label(settings)),
         weather=results["weather"],
@@ -127,4 +131,5 @@ def build_briefing(
         schedule=results["schedule"],
         emails=results["emails"],
         tasks=results["tasks"],
+        plan=plan,
     )

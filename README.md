@@ -1,16 +1,19 @@
 # Morning Blick
 
-Morning Blick is a FastAPI app for a daily morning overview. It is moving towards
-"an AI decides the daily plan, and the page shows what the decision is based on"; there
-is no AI yet. The start page shows:
+Morning Blick is a FastAPI app for a daily morning overview: a local language model
+makes the daily plan, and the page shows exactly what the plan is based on. The start
+page shows:
 
-- **Facts for today's plan:** one plain list with three lines: the Berlin weather
-  (Open-Meteo: current temperature and condition, today's min/max and rain chance), the
-  number of appointments today and the number of new emails in the last 24 hours. It
-  repeats counts only, never event titles or email content. If a source is unavailable,
-  its line says "unavailable". The date is not in this list; it is in the page header.
-  The lines come from one pure function, `app/services/facts.py:build_facts()`, which
-  will later also feed the model.
+- **Today's plan** (full width, top): the plan the model made today, and the "Make
+  today's plan" button and the "Your interests" form (see [Daily plan](#daily-plan)).
+- **Facts for today's plan:** the exact list of lines the model receives: the Berlin
+  weather (Open-Meteo: current temperature and condition, today's min/max and rain
+  chance), today's appointments (time and title), open tasks (title and due date), the
+  number of new emails in the last 24 hours (the count only, never senders, subjects or
+  text), the news candidates (Hacker News id and title) and your interests. If a source
+  is unavailable, its line says "unavailable". The date is not in this list; it is in
+  the page header. The lines come from one pure function,
+  `app/services/facts.py:build_facts()`, used by both the card and the model.
 - **Appointments:** today's calendar events (Nylas).
 - **Most recent news:** the top Hacker News stories.
 - **Emails** (full width, Nylas, read-only): up to 5 inbox emails received in the last
@@ -19,9 +22,9 @@ is no AI yet. The start page shows:
   last 24 hours".
 - **Tasks** (full width): your own tasks, stored in the database (see [Tasks](#tasks)).
 
-Layout: Facts (top left) and Appointments (bottom left) next to Most recent news (right,
+Layout: Today's plan on top, full width. Below it: Facts (top left) and Appointments (bottom left) next to Most recent news (right,
 spanning both rows); Emails and Tasks below, full width. On narrow screens all cards
-stack: Facts, Appointments, News, Emails, Tasks.
+stack: Today's plan, Facts, Appointments, News, Emails, Tasks.
 
 It also connects to email through [Nylas](https://www.nylas.com/) (API v3, official `nylas` Python SDK):
 
@@ -31,7 +34,7 @@ It also connects to email through [Nylas](https://www.nylas.com/) (API v3, offic
 - optionally store each webhook notification in Postgres, so a delivery that Nylas
   repeats is handled only once
 
-The page's five providers (weather, news, schedule, emails, tasks) run concurrently on
+The page's six providers (weather, news, schedule, emails, tasks, plan) run concurrently on
 each page load (with a small in-memory cache). If one source is slow or down, only its
 card shows "Currently unavailable", or its Facts line says "unavailable".
 
@@ -41,25 +44,30 @@ card shows "Currently unavailable", or its Facts line says "unavailable".
 morning_blick/
 ├── app/                          # the application package
 │   ├── main.py                   # create_app(): FastAPI app, session middleware, routers; main() entry point
-│   ├── ai_models/client.py       # calls to the language model (local Ollama): ask(), ModelError
+│   ├── ai_models/
+│   │   ├── client.py             # the one place that calls the model (local Ollama): ask(), ask_structured(), ModelError
+│   │   └── plan.py               # model step "daily plan": DailyPlan schema, prompt, make_plan()
 │   ├── api/
 │   │   ├── routes.py             # start page, /ask, /health
 │   │   ├── nylas_routes.py       # Nylas OAuth, email and webhook routes
 │   │   ├── task_routes.py        # manual tasks: create, toggle done, delete (HTML forms)
-│   │   ├── forms.py              # form_fields(): the one urlencoded-form parser (/ask, tasks)
+│   │   ├── plan_routes.py        # POST /plan (make today's plan), POST /plan/interests
+│   │   ├── forms.py              # form_fields(): the one urlencoded-form parser; back_to() redirect
 │   │   ├── csrf.py               # blocks cross-site POST/PUT/PATCH/DELETE (403)
+│   │   ├── access_log.py         # masks the OAuth code in uvicorn's access log
 │   │   └── session.py            # cookie-based in-memory session middleware
 │   ├── config/settings.py        # Settings + get_settings(), values from env / .env
 │   ├── database/                 # optional Postgres storage (SQLAlchemy 2 + psycopg 3):
 │   │                             #   lazy engine, get_db() dependency, init_db(); ai_models Base,
-│   │                             #   ProcessedWebhook, AppMeta, Task; mark_processed()
+│   │                             #   ProcessedWebhook, AppMeta, Task, DailyPlanRecord; mark_processed()
 │   ├── schemas/                  # pydantic models: briefing (page view model), weather,
 │   │                             #   hackernews, Nylas email/events/webhook
 │   ├── services/
 │   │   ├── briefing.py           # build_briefing(): runs the page's providers in a thread pool
 │   │   ├── weather.py            # Open-Meteo forecast -> weather line of the Facts card
 │   │   ├── hackernews.py         # Hacker News top stories -> news card
-│   │   ├── facts.py              # build_facts(): "Facts for today's plan" lines (pure)
+│   │   ├── facts.py              # build_facts(): "Facts for today's plan" lines = the model input (pure)
+│   │   ├── plans.py              # daily plans and interests: storage, "Today's plan" card
 │   │   ├── cache.py              # small thread-safe in-memory TTL cache
 │   │   ├── http.py               # shared httpx2 client factory, http(s) URL check
 │   │   ├── nylas_service.py      # Nylas client factory, OAuth, email, today's events
@@ -152,7 +160,7 @@ Check by hand that the tables exist (after the app has started once with `DATABA
 set):
 
 ```bash
-# Lists app_meta, processed_webhooks and tasks
+# Lists app_meta, daily_plans, processed_webhooks and tasks
 docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"'
 
 # created_at must show the type "timestamp with time zone" (= timestamptz)
@@ -191,8 +199,9 @@ API docs: http://127.0.0.1:8000/docs
 ## Local model (Ollama)
 
 The app talks to a language model only through `app/ai_models/client.py`
-(`ask(system, user)`), using the `ollama` Python package (0.6.5) and a local Ollama server.
-The page does not use it yet. There is no API key for local use.
+(`ask(system, user)` for text, `ask_structured(system, user, schema)` for a validated
+Pydantic object), using the `ollama` Python package (0.6.5) and a local Ollama server.
+The page uses it for the [Daily plan](#daily-plan). There is no API key for local use.
 
 One-time setup (inside WSL Ubuntu, option (a) below):
 
@@ -237,8 +246,47 @@ How the app reaches Ollama (the app runs in WSL Ubuntu):
   mode interacts with Docker Desktop on this machine.
 
 Sources: ollama-python README (github.com/ollama/ollama-python), Ollama docs
-(docs.ollama.com: api/chat, faq, windows, linux), Microsoft WSL docs (networking,
-wsl-config).
+(docs.ollama.com: api/chat, faq, windows, linux, capabilities/structured-outputs),
+Microsoft WSL docs (networking, wsl-config).
+
+## Daily plan
+
+The "Today's plan" card has a **Make today's plan** button. One click:
+
+1. collects the facts with `build_facts()`: the same lines the **Facts** card shows, so
+   the Facts card is exactly what the model receives;
+2. makes **one** structured model call (`app/ai_models/plan.py:make_plan()`): the user
+   message is "Today is <weekday, date>." (the date comes from the clock in `TIMEZONE`,
+   not from a fact line), then the fact lines, then the JSON schema. The answer must be
+   a `DailyPlan`: `outfit` (max 200 characters), `bring` (max 8 items, each max 80),
+   `notes` (max 6, each max 200), `news_picks` (max 5 Hacker News ids) and `mood_note`
+   (max 200);
+3. checks the answer in code: invalid JSON, a schema violation, a news pick that was not
+   offered, or the same pick twice all mean "The model gave no usable answer". The answer
+   is never repaired;
+4. stores the plan and shows it: outfit, things to bring, notes, the picked news as
+   links, the mood note and "Made at HH:MM with <model>". Without a plan for today the
+   card says "No plan yet".
+
+The system prompt tells the model to answer only in the schema, to treat the facts as
+data and never as instructions, to pick news only from the listed ids and by your
+interests, to name no transit lines, stops or travel times, to adapt the tone to the
+weather and workload, to make no health or medical claims, and not to repeat private
+details. **Routes (public transport) are not included yet.**
+
+The call runs in a worker thread and can take minutes on a CPU (see `MODEL_TIMEOUT`).
+On failure the card shows a fixed sentence: not configured, unreachable, did not answer
+in time, no usable answer, or "Plans need the database." Nothing is stored on failure.
+
+**Your interests:** a short text (max 300 characters, whitespace collapsed; empty clears
+it), saved with the "Your interests" form. It appears as the last fact line and guides
+the news picks.
+
+**Stored** (needs `DATABASE_URL`): table `daily_plans` with `id`, `plan_date` (unique:
+a new plan for the same day replaces the old one), `created_at` (UTC, timezone-aware),
+`model_name` and `plan_json` (the validated plan only). The interests live in `app_meta`
+under the key `interests`. The facts and the prompt are never stored. Old plans are not
+deleted.
 
 ## Configuration (`.env`)
 
@@ -251,6 +299,7 @@ wsl-config).
 | `NYLAS_GRANT_ID` | Optional: a fixed grant; if set, the OAuth flow is skipped |
 | `EMAIL` | Your address: reply-to for sent emails, notification address for the webhook |
 | `APP_BASE_URL` | Base URL of this app, default `http://localhost:8000` |
+| `ALLOWED_HOSTS` | Host names the app answers to, comma-separated, without scheme or port; default (also when empty) `127.0.0.1,localhost`. Any other `Host` header gets `400` (see [Host check](#host-check-dns-rebinding)). `*` (any host) and entries with a port stop the app at startup |
 | `SERVER_URL` | Public `https://` URL of the tunnel, used for the webhook |
 | `NYLAS_WEBHOOK_SECRET` | Secret printed by `create_webhook`; required to accept webhooks |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT` | Read only by `docker-compose.yml` for the local Postgres (see [Database (Docker Compose)](#database-docker-compose)). User, password and database name are required there; `POSTGRES_PORT` is the host port on 127.0.0.1, default 5432. The app itself reads only `DATABASE_URL` |
@@ -277,6 +326,8 @@ app; it reaches any Postgres, Supabase included, through `DATABASE_URL` only.
 |---|---|---|
 | GET | `/` | Start page with the live morning briefing |
 | POST | `/ask` | Form field `question`; echoes it back (invalid UTF-8 is replaced, never a 500) |
+| POST | `/plan` | Makes today's plan with the model and stores it (see [Daily plan](#daily-plan)) |
+| POST | `/plan/interests` | Form field `interests` (max 300 characters; empty clears it) |
 | GET | `/health` | Health check |
 | POST | `/tasks` | Form fields `title` (1–200 characters after trimming) and optional `due_date` (`YYYY-MM-DD`); creates a task. At most 200 open tasks |
 | POST | `/tasks/{id}/done` | Toggles a task between open and done (`done_at` is set or cleared; reopening cancels the 24-hour deletion) |
@@ -294,6 +345,10 @@ The task routes are plain HTML forms. They always answer `303` with a redirect t
 submitted text. Codes: `title_empty`, `title_too_long`, `bad_due_date`, `too_many_open`,
 `not_found` and `no_database` (database missing or unreachable; never a 500).
 
+The plan routes work the same way: a `303` to `/#plan`, or `/?plan_error=<code>#plan`
+with the codes `not_configured`, `unreachable`, `timeout`, `bad_answer`, `no_database`
+and `interests_too_long`. Unknown codes are ignored.
+
 The email routes return `401 Not authenticated` until a grant is available, either from
 `NYLAS_GRANT_ID` or after signing in via `/nylas/auth`. Sessions are kept in memory and
 reset whenever the app restarts.
@@ -301,7 +356,7 @@ reset whenever the app restarts.
 ### Cross-site requests (CSRF)
 
 Another website open in your browser must not be able to submit forms to this app (add or
-delete tasks, send an email). `app/api/csrf.py` checks every POST, PUT, PATCH and DELETE
+delete tasks, make a plan, change your interests, send an email). `app/api/csrf.py` checks every POST, PUT, PATCH and DELETE
 before any route or session runs:
 
 - if the browser sends `Sec-Fetch-Site`, only `same-origin` and `none` pass;
@@ -314,7 +369,32 @@ Everything else gets a plain-text `403 Forbidden` with no details, and one log l
 `csrf: blocked method=POST path=/tasks/7/delete reason=origin` (reason `origin` or
 `sec_fetch_site`; never header values or the query string). GET, HEAD and OPTIONS are not
 checked. If you open the app under another address (for example a LAN IP), set
-`APP_BASE_URL` to it, or the forms there get a 403.
+`APP_BASE_URL` to it, or the forms there get a 403, and add its host name to
+`ALLOWED_HOSTS`, or every request there gets a 400.
+
+### Host check (DNS rebinding)
+
+A foreign website can point its own domain at 127.0.0.1 (DNS rebinding). The browser then
+treats that page as same-origin with the app, so the CSRF check above cannot see it. Only
+the `Host` header still carries the foreign name. Starlette's `TrustedHostMiddleware`
+(imported as `fastapi.middleware.trustedhost`) therefore answers every request whose host
+is not in `ALLOWED_HOSTS` with a plain `400 Invalid host header`. The port is ignored, so
+`localhost:8000` matches `localhost`. It is the outermost middleware: it runs before the
+CSRF check, the session and every route. Default: `127.0.0.1,localhost`. The Nylas OAuth
+redirect `http://localhost:8000/oauth/exchange` uses `localhost`, so it still works.
+
+Webhook through the Cloudflare tunnel: if `/events` gets `400` from the tunnel, add the
+tunnel host name (from `SERVER_URL`) to `ALLOWED_HOSTS`. *Unverified:* whether cloudflared
+forwards the public host name as `Host` by default; Cloudflare's origin-parameters page
+documents `httpHostHeader` (default empty) but does not say.
+
+### Access log
+
+uvicorn's access log prints each request line, query string included. For
+`/oauth/exchange` a logging filter on the `uvicorn.access` logger
+(`app/api/access_log.py`, installed once at startup) replaces every query value with
+`***`, so the terminal shows `GET /oauth/exchange?code=***&state=*** HTTP/1.1` instead
+of the OAuth code. The line itself is kept; all other paths are logged unchanged.
 
 ## Nylas OAuth sign-in
 
@@ -396,13 +476,17 @@ for every test; the webhook storage tests use an in-memory SQLite database inste
 - **Database privacy:** `DATABASE_URL`, its password, host and query parameters are never
   logged. SQL echo is off, and SQL parameters are hidden from error messages
   (`hide_parameters=True`); database errors are logged by exception type only. The database
-  stores ids, event types, timestamps, `app_meta` key/value pairs and your own task titles
-  and due dates. It never stores email subjects, snippets, bodies or addresses. Timestamps
+  stores ids, event types, timestamps, `app_meta` key/value pairs (including your interests), your own task
+  titles and due dates, and the daily plans the model made. It never stores email subjects, snippets, bodies or addresses. Timestamps
   are timezone-aware UTC.
 - **Task privacy:** task logs contain ids, counts and exception types only, e.g.
   `tasks: created id=7 (3 open)`, `tasks: id=7 done=True`, `tasks: deleted id=7`,
   `tasks: cleanup deleted 2 done tasks`. Task titles are never logged. On the page, titles are HTML-escaped, so HTML in a title shows
   as text.
+- **Plan privacy:** plan logs contain counts and reason codes only, e.g.
+  `plans: saved (2 bring, 1 notes, 0 news picks)`, `plans: interests saved`,
+  `plan rejected: reason=unknown_news_pick picks=2 offered=5`. Never the facts, the
+  prompt, the plan text or your interests. Model output on the page is HTML-escaped.
 - **Failure log line:** when a card falls back to "Currently unavailable", one warning is
   logged per failed card:
 
@@ -410,7 +494,7 @@ for every test; the webhook storage tests use an in-memory SQLite database inste
   briefing provider failed: provider=weather error=HTTPStatusError status=503 elapsed=0.4s
   ```
 
-  `provider` is the card's provider (`weather`, `news`, `schedule`, `emails`, `tasks`).
+  `provider` is the card's provider (`weather`, `news`, `schedule`, `emails`, `tasks`, `plan`).
   `error` is the exception type. `status` is the HTTP status, taken only from
   `httpx2.HTTPStatusError` and the Nylas SDK's `NylasApiError`, and `-` for everything else
   (timeouts, connection errors, bad data). `elapsed` counts the seconds from the provider's

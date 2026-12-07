@@ -1,4 +1,4 @@
-"""Manual tasks: routes, validation, page section. Offline, in-memory SQLite only.
+"""Manual tasks: routes, validation, page section. Offline, SQLite in a temporary file only.
 
 SQLite is acceptable here: the tests cover inserts, updates, deletes, counts and
 ordering, which behave the same on Postgres. Timezone round-trips are not asserted.
@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from app.config import Settings, get_settings
 from app.database.models import Base, Task
@@ -34,8 +33,10 @@ def fresh_throttle():
 
 
 @pytest.fixture
-def factory(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+def factory(monkeypatch, tmp_path):
+    # A file database: each thread gets its own connection, as with Postgres. (One shared
+    # in-memory connection would let the parallel tasks and plan cards undo each other.)
+    engine = create_engine(f"sqlite:///{tmp_path / 'test.db'}", connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     monkeypatch.setattr(tasks, "get_sessionmaker", lambda: factory)
@@ -396,7 +397,9 @@ def test_startup_runs_the_cleanup_and_survives_a_broken_database(monkeypatch, fa
         raise OperationalError("DELETE FROM tasks", {}, Exception("down"))
 
     monkeypatch.setattr(main_module, "cleanup_done_tasks", tasks.cleanup_done_tasks)
-    monkeypatch.setattr(main_module, "get_settings", lambda: Settings(database_url=FAKE_URL))
+    monkeypatch.setattr(
+        main_module, "get_settings", lambda: Settings(database_url=FAKE_URL, allowed_hosts="testserver")
+    )
     monkeypatch.setattr(tasks, "get_sessionmaker", lambda: broken)
     with TestClient(create_app()) as started:
         assert started.get("/health").status_code == 200

@@ -1,12 +1,16 @@
 """Application settings, loaded from environment variables / a .env file."""
 
 import os
+import re
 from functools import lru_cache
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, field_validator
 
 load_dotenv()
+
+# Host names the app answers to (Host header check against DNS rebinding).
+DEFAULT_ALLOWED_HOSTS = ("127.0.0.1", "localhost")
 
 
 class Settings(BaseModel):
@@ -22,6 +26,7 @@ class Settings(BaseModel):
     server_url: str | None = None
     nylas_webhook_secret: str | None = None
     app_base_url: str = "http://localhost:8000"
+    allowed_hosts: list[str] = list(DEFAULT_ALLOWED_HOSTS)
     timezone: str = "Europe/Berlin"
     # Morning briefing providers
     http_timeout: float = 5.0  # per HTTP request, seconds
@@ -40,6 +45,20 @@ class Settings(BaseModel):
     model_name: str | None = None
     ollama_url: str = "http://localhost:11434"
     model_timeout: float = 120.0  # seconds; CPU-only models are slow, the first call loads the model
+
+    @field_validator("allowed_hosts", mode="before")
+    @classmethod
+    def _parse_allowed_hosts(cls, value: str | list[str]) -> list[str]:
+        """Comma-separated host names; empty means the default. "*" (any host) is refused."""
+        if isinstance(value, str):
+            value = value.split(",")
+        hosts = [host.strip().lower() for host in value if host and host.strip()]
+        for host in hosts:
+            if "*" in host:
+                raise ValueError("ALLOWED_HOSTS must list host names; '*' (any host) is not allowed")
+            if "/" in host or re.search(r":\d+$", host):
+                raise ValueError(f"ALLOWED_HOSTS takes host names only, without scheme or port, got {host!r}")
+        return hosts or list(DEFAULT_ALLOWED_HOSTS)
 
     @field_validator("done_task_hours")
     @classmethod
@@ -65,6 +84,7 @@ def get_settings() -> Settings:
         server_url=os.getenv("SERVER_URL") or None,
         nylas_webhook_secret=os.getenv("NYLAS_WEBHOOK_SECRET") or None,
         app_base_url=(os.getenv("APP_BASE_URL") or "http://localhost:8000").rstrip("/"),
+        allowed_hosts=os.getenv("ALLOWED_HOSTS") or "",  # empty -> DEFAULT_ALLOWED_HOSTS
         timezone=os.getenv("TIMEZONE") or "Europe/Berlin",
         http_timeout=float(os.getenv("HTTP_TIMEOUT") or 5.0),
         provider_timeout=float(os.getenv("PROVIDER_TIMEOUT") or 8.0),

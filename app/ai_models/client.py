@@ -1,11 +1,15 @@
 """The one place that talks to the language model (a local Ollama server).
 
-Basic call: ask(system, user) -> the model's text. Every failure becomes a ModelError
-with a short code. Logging rule: one line per failure with the exception type, the
-HTTP status if there is one, and the elapsed seconds. Never the prompt, the answer,
-the model's error text or the server address.
+Basic call: ask(system, user) -> the model's text. Structured call:
+ask_structured(system, user, schema) -> a validated Pydantic object. Every failure
+becomes a ModelError with a short code. Logging rule: one line per failure with the
+exception type, the HTTP status if there is one, and the elapsed seconds. Never the
+prompt, the answer, the model's error text or the server address.
 
 Package: ollama 0.6.5 (Client(host=..., timeout=...) -> chat(model, messages)).
+Structured output (docs.ollama.com/capabilities/structured-outputs): pass the Pydantic
+model's JSON schema as `format`, then validate message.content with
+model_validate_json; the docs advise temperature 0.
 Errors it raises, from its source: ResponseError (HTTP error status, has status_code),
 the built-in ConnectionError (server not reachable), and httpx timeouts unwrapped.
 """
@@ -13,13 +17,17 @@ the built-in ConnectionError (server not reachable), and httpx timeouts unwrappe
 import logging
 import time
 from functools import lru_cache
+from typing import Any, TypeVar
 
 import httpx
 import ollama
+from pydantic import BaseModel, ValidationError
 
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T", bound=BaseModel)
 
 ERROR_MESSAGES = {
     "not_configured": "The model is not configured: set MODEL_NAME in .env to a name from `ollama list`.",
@@ -66,9 +74,8 @@ def _log_failure(error: ModelError, exc_type: str, started: float) -> None:
     )
 
 
-def ask(system: str, user: str) -> str:
-    """Blocking; one chat request without streaming. Raises ModelError on any failure."""
-    started = time.monotonic()
+def _chat(system: str, user: str, started: float, **extra: Any) -> str:
+    """One chat request without streaming; returns non-empty text or raises ModelError."""
     settings = get_settings()
     if not settings.model_name:
         error = ModelError("not_configured")
@@ -79,6 +86,7 @@ def ask(system: str, user: str) -> str:
             model=settings.model_name,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
             stream=False,
+            **extra,
         )
         text = (response.message.content or "").strip()
     except Exception as exc:  # noqa: BLE001 - every failure becomes a ModelError
@@ -92,4 +100,19 @@ def ask(system: str, user: str) -> str:
     return text
 
 
-# The structured call (one Pydantic schema per model call) comes in step M2a.
+def ask(system: str, user: str) -> str:
+    """Blocking; the model's text. Raises ModelError on any failure."""
+    return _chat(system, user, time.monotonic())
+
+
+def ask_structured(system: str, user: str, schema: type[T]) -> T:
+    """Blocking; the answer validated against `schema`. Invalid JSON or a schema
+    violation is ModelError("bad_answer"); the answer is never repaired."""
+    started = time.monotonic()
+    text = _chat(system, user, started, format=schema.model_json_schema(), options={"temperature": 0})
+    try:
+        return schema.model_validate_json(text)
+    except ValidationError as exc:  # its message contains the answer: type only
+        error = ModelError("bad_answer")
+        _log_failure(error, type(exc).__name__, started)
+        raise error from None

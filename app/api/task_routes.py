@@ -11,20 +11,15 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.api.forms import form_fields
+from app.api.forms import back_to, form_fields
 from app.config import Settings, get_settings
 from app.services import tasks
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-ANCHOR = "#my-tasks"
-
-
 def back(error: str | None = None) -> RedirectResponse:
-    # 303: the browser follows with GET, so a reload does not resend the form.
-    url = f"/?task_error={error}{ANCHOR}" if error else f"/{ANCHOR}"
-    return RedirectResponse(url, status_code=303)
+    return back_to("my-tasks", "task_error", error)
 
 
 def run_db(settings: Settings, action) -> RedirectResponse:

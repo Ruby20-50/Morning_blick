@@ -52,13 +52,13 @@ def test_happy_path_skips_bad_items_and_keeps_rank_order():
 
     assert section.status == "ok"
     assert section.items == [
-        NewsItem(title="Show HN: Tea & Biscuits, a tiny scheduler", url="https://example.com/tea"),
+        NewsItem(id=9001, title="Show HN: Tea & Biscuits, a tiny scheduler", url="https://example.com/tea"),
         # No url -> HN item page
-        NewsItem(title="Ask HN: How do you take notes?", url="https://news.ycombinator.com/item?id=9005"),
-        NewsItem(title="Acme (YC W24) is hiring engineers", url="https://acme.example/jobs"),
+        NewsItem(id=9005, title="Ask HN: How do you take notes?", url="https://news.ycombinator.com/item?id=9005"),
+        NewsItem(id=9007, title="Acme (YC W24) is hiring engineers", url="https://acme.example/jobs"),
         # Non-http url -> HN item page instead
-        NewsItem(title="Suspicious link", url="https://news.ycombinator.com/item?id=9008"),
-        NewsItem(title="A story about <b>bold</b> HTML", url="http://example.org/bold"),
+        NewsItem(id=9008, title="Suspicious link", url="https://news.ycombinator.com/item?id=9008"),
+        NewsItem(id=9009, title="A story about <b>bold</b> HTML", url="http://example.org/bold"),
     ]
     # topstories + count + BACKFILL item requests; 9011/9012 are never fetched.
     assert calls[0] == "/v0/topstories.json"
@@ -151,7 +151,7 @@ def test_malformed_and_null_items_are_skipped():
         "6": {"id": 6, "title": "The only good one", "type": "story"},
     }
     section = hackernews.get_news_section(mock_client(hn_handler(top=top, items=items)), SETTINGS)
-    assert section.items == [NewsItem(title="The only good one", url="https://news.ycombinator.com/item?id=6")]
+    assert section.items == [NewsItem(id=6, title="The only good one", url="https://news.ycombinator.com/item?id=6")]
 
 
 def test_cache_hit_avoids_second_round_trip():

@@ -164,6 +164,6 @@ def test_page_shows_weather_and_attribution(monkeypatch):
     client = mock_client(forecast_handler(load_fixture("open_meteo_forecast.json")))
     monkeypatch.setattr(routes, "build_briefing", lambda settings, **kwargs: briefing.build_briefing(settings, client=client))
     html = TestClient(app).get("/").text
-    assert "<li>Weather: 8 °C, Overcast; " in html
+    assert "<li>Weather: 8 °C, Overcast</li>" in html
     assert '<a href="https://open-meteo.com/" rel="noopener noreferrer" target="_blank">Weather data by Open-Meteo.com</a>' in html
     assert "creativecommons.org/licenses/by/4.0/" in html
