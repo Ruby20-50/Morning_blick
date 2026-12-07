@@ -1,7 +1,12 @@
 """Daily plans and the interests text: storage and the "Today's plan" card. No AI here.
 
-Stored: the validated plan (JSON), the model name and the time it was made; the
-interests text in app_meta under "interests". Never the facts or the prompt.
+Stored: the validated plan plus the chain's results, the email counts per category and
+the news picks (one JSON in the same daily_plans row, same retention), the model name
+and the time it was made; the interests text in app_meta under "interests". Never the
+facts, the prompt, email ids, senders or subjects. Rows stored before the chain carry
+an old "news_picks" list of ids: loading ignores fields that are no longer used.
+Today's email sorting (email id -> category) is kept in process memory only, for the
+"Show" links: never stored, never logged, gone after a restart.
 Plan day: from 04:00 to 04:00 local time (plan_date). The card shows the plan of the
 current plan day, so a plan stays visible until 4 am the next morning and is then hidden
 (not deleted).
@@ -12,21 +17,26 @@ keyword (plain SQL LIKE, parameterised; never a whole table).
 Logging: counts and exception types only; never plan text or interests.
 """
 
+import json
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, func, or_, select
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.ai_models.client import ERROR_MESSAGES as MODEL_ERRORS
+from app.ai_models.emails import EmailCategory
+from app.ai_models.news import PICKS_MAX
 from app.ai_models.plan import DailyPlan
 from app.config import Settings
 from app.database.models import AppMeta, DailyPlanRecord, utc_now
-from app.schemas.briefing import NewsItem, NewsSection, PlanSection
+from app.schemas.briefing import EmailCountSection, NewsPick, PlanSection
+from app.services.cache import TTLCache
 from app.services.cleanup import run_throttled
-from app.services.hackernews import ITEM_PAGE_URL
 from app.services.nylas_service import now_in
 from app.services.tasks import session_for
 
@@ -84,8 +94,31 @@ def save_interests(settings: Settings, raw: str) -> None:
     logger.info("plans: interests %s", "saved" if text else "cleared")
 
 
-def save_plan(settings: Settings, plan: DailyPlan, day: date) -> None:
-    """Store the validated plan for `day`, replacing an earlier one for the same day."""
+class ChainResults(BaseModel):
+    """What the chain adds to the stored plan JSON. email_counts None: Nylas was
+    unavailable when the plan was made. Other keys (the plan's own fields, an old
+    news_picks list) are ignored here."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    email_counts: dict[EmailCategory, Annotated[int, Field(ge=0)]] | None = None
+    reading: list[NewsPick] = Field(default_factory=list, max_length=PICKS_MAX)
+
+
+def load_plan(plan_json: str) -> tuple[DailyPlan, ChainResults]:
+    """A stored row's JSON: the plan (only DailyPlan's own fields, so fields that are no
+    longer used are ignored) and the chain's results."""
+    data = json.loads(plan_json)
+    plan = DailyPlan.model_validate({key: data[key] for key in DailyPlan.model_fields if key in data})
+    return plan, ChainResults.model_validate(data)
+
+
+def save_plan(
+    settings: Settings, plan: DailyPlan, day: date, email_counts: dict[str, int] | None, reading: list[NewsPick]
+) -> None:
+    """Store the validated plan and the chain's results for `day`, replacing an earlier
+    one for the same day."""
+    results = ChainResults(email_counts=email_counts, reading=reading)
     with session_for(settings) as db:
         row = db.scalar(select(DailyPlanRecord).where(DailyPlanRecord.plan_date == day))
         if row is None:
@@ -93,10 +126,11 @@ def save_plan(settings: Settings, plan: DailyPlan, day: date) -> None:
             db.add(row)
         row.created_at = utc_now()
         row.model_name = (settings.model_name or "")[:100]
-        row.plan_json = plan.model_dump_json()
+        row.plan_json = json.dumps({**plan.model_dump(), **results.model_dump(mode="json")}, ensure_ascii=False)
         db.commit()
     logger.info(
-        "plans: saved (%d bring, %d notes, %d news picks)", len(plan.bring), len(plan.notes), len(plan.news_picks)
+        "plans: saved (%d bring, %d notes, %d news picks, emails %s)",
+        len(plan.bring), len(plan.notes), len(reading), "sorted" if email_counts is not None else "unavailable",
     )
 
 
@@ -161,14 +195,40 @@ def get_plan_section(settings: Settings) -> PlanSection:
         interests_text = interests.value if interests else None
         if row is None:
             return PlanSection(status="empty", interests=interests_text)
-        plan = DailyPlan.model_validate_json(row.plan_json)
+        plan, results = load_plan(row.plan_json)
         return PlanSection(
             status="ok",
             interests=interests_text,
             made_at=_local_time(row.created_at, settings),
             model_name=row.model_name,
+            reading=results.reading,
+            email_counts=results.email_counts,
             **plan.model_dump(),
         )
+
+
+def email_count_section(plan: PlanSection) -> EmailCountSection:
+    """The Facts card's email line comes from today's stored plan: no plan today means
+    "not sorted yet"; no database, or Nylas failed when the plan was made, "unavailable"."""
+    if plan.status == "empty":
+        return EmailCountSection(status="empty")
+    if plan.status == "unavailable" or plan.email_counts is None:
+        return EmailCountSection(status="unavailable")
+    return EmailCountSection(status="ok", counts=plan.email_counts)
+
+
+SORTING_TTL_SECONDS = 26 * 60 * 60  # longer than a plan day; the key holds the plan day anyway
+_sorting = TTLCache()
+
+
+def remember_sorting(settings: Settings, grant_id: str, sorting: dict[str, str]) -> None:
+    """Today's email id -> category map, in process memory only (never stored or logged)."""
+    _sorting.set((grant_id, plan_date(settings)), dict(sorting), SORTING_TTL_SECONDS)
+
+
+def todays_sorting(settings: Settings, grant_id: str) -> dict[str, str] | None:
+    """Today's map for this grant, or None (not sorted today in this app process)."""
+    return _sorting.get((grant_id, plan_date(settings)))
 
 
 PAST_PLANS_MAX = 3
@@ -200,14 +260,4 @@ def find_past_plans(settings: Settings, keywords: list[str], limit: int = PAST_P
     query = query.order_by(DailyPlanRecord.plan_date.desc()).limit(max(0, min(limit, PAST_PLANS_MAX)))
     with session_for(settings) as db:
         rows = db.scalars(query).all()
-        return [PastPlan(row.plan_date, DailyPlan.model_validate_json(row.plan_json)) for row in rows]
-
-
-def picked_news(picks: list[int], news: NewsSection) -> list[NewsItem]:
-    """The picked stories from the current news list; a story that left the list since
-    the plan was made links to its Hacker News page."""
-    by_id = {item.id: item for item in news.items}
-    return [
-        by_id.get(pick) or NewsItem(id=pick, title=f"Hacker News story {pick}", url=ITEM_PAGE_URL.format(id=pick))
-        for pick in picks
-    ]
+        return [PastPlan(row.plan_date, load_plan(row.plan_json)[0]) for row in rows]

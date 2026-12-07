@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Emails - Morning Blick</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 24px; background: #f6f6f4; color: #1f1f1f;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.5;
+    }
+    main { max-width: 720px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 20px 24px; }
+    h1 { margin: 0 0 16px; font-size: 1.5rem; }
+    ul { list-style: none; padding: 0; margin: 0 0 16px; }
+    li { padding: 8px 0; border-bottom: 1px solid #eee; display: grid; grid-template-columns: 4rem 1fr; gap: 2px 12px; }
+    .email-time { color: #666; grid-row: span 2; }
+    .email-sender { font-weight: 600; overflow-wrap: anywhere; }
+    .email-subject { overflow-wrap: anywhere; }
+    .notice { color: #6b4e00; }
+    .empty { color: #666; }
+    a { color: inherit; }
+  </style>
+</head>
+<body>
+<main>
+  {# Sender, subject and received time only, never a body. Every value is HTML-escaped
+     (autoescape); notices are fixed texts from app/api/routes.py. #}
+  <h1>Unread emails today{% if category %}: {{ category }}{% endif %}</h1>
+  {% if notice %}
+    <p class="notice" role="status">{{ notice }}</p>
+  {% elif emails %}
+    <ul>
+      {% for email in emails %}
+      <li>
+        <span class="email-time">{{ email.received }}</span>
+        <span class="email-sender">{{ email.sender }}</span>
+        <span class="email-subject">{{ email.subject }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="empty">No unread emails in this category right now. Emails you have read since the sorting are not listed.</p>
+  {% endif %}
+  <p><a href="/">Back to Morning Blick</a></p>
+</main>
+</body>
+</html>

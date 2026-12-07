@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.config import Settings, get_settings
 from app.database.crud import mark_processed
 from app.database.session import get_sessionmaker
-from app.schemas.nylas_email_schema import EmailObject, EmailRequest
+from app.schemas.nylas_email_schema import EmailRequest
 from app.schemas.nylas_webhook_schema import WebhookEvent
 from app.services import nylas_service, nylas_webhook
 
@@ -50,15 +50,6 @@ def oauth_exchange(request: Request, code: str = Query(...), settings: Settings 
         raise HTTPException(status_code=400, detail="OAuth code exchange failed")
     request.state.session["grant_id"] = grant_id
     return RedirectResponse("/nylas/auth")
-
-
-@router.get("/nylas/recent-emails", response_model=list[EmailObject], response_model_by_alias=True)
-def recent_emails(grant_id: str = Depends(get_grant_id)) -> list[EmailObject]:
-    try:
-        return nylas_service.list_recent_emails(grant_id)
-    except Exception as exc:
-        logger.error("Fetching recent emails failed: %s", type(exc).__name__)
-        raise HTTPException(status_code=500, detail="Could not fetch emails")
 
 
 @router.post("/nylas/send-email")

@@ -1,4 +1,4 @@
-"""Hacker News provider for the news card. Docs: https://github.com/HackerNews/API"""
+"""Hacker News top stories for the news step of the chain. Docs: https://github.com/HackerNews/API"""
 
 import html
 import logging
@@ -57,9 +57,10 @@ def to_news_item(item: HNItem | None) -> NewsItem | None:
     return NewsItem(id=item.id, title=title, url=url)
 
 
-def get_news_section(client: httpx2.Client, settings: Settings) -> NewsSection:
-    """Raises if topstories fails or every item request fails; skips bad items otherwise."""
-    count = max(settings.hn_story_count, 0)
+def get_news_section(client: httpx2.Client, settings: Settings, count: int) -> NewsSection:
+    """The first `count` usable top stories. Raises if topstories fails or every item
+    request fails; skips bad items otherwise."""
+    count = max(count, 0)
     key = ("top", count)
     cached = _cache.get(key)
     if cached is not None:

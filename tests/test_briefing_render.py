@@ -8,11 +8,9 @@ from app.main import app
 from app.schemas.briefing import (
     Briefing,
     DateSection,
-    EmailItem,
-    EmailSection,
+    EmailCountSection,
     TaskSection,
-    NewsItem,
-    NewsSection,
+    NewsPick,
     PlanSection,
     ScheduleItem,
     ScheduleSection,
@@ -35,23 +33,20 @@ def sentinel_briefing() -> Briefing:
     return Briefing(
         date=DateSection(label="SENTINEL-DATE"),
         weather=WeatherSection.from_items(["SENTINEL-WEATHER-1", "SENTINEL-WEATHER-2"]),
-        news=NewsSection.from_items(
-            [
-                NewsItem(id=101, title="SENTINEL-NEWS-LINK", url="https://example.com/story"),
-                NewsItem(id=102, title="SENTINEL-NEWS-NOLINK"),
-            ]
-        ),
         schedule=ScheduleSection.from_items(
             [
                 ScheduleItem(title="SENTINEL-EVENT", time="09:00"),
                 ScheduleItem(title="SENTINEL-ALLDAY", all_day=True),
             ]
         ),
-        emails=EmailSection.from_items(
-            [EmailItem(sender="SENTINEL-SENDER", subject="SENTINEL-SUBJECT")]
+        emails=EmailCountSection(
+            status="ok", counts={"advertising": 3, "school": 0, "work": 1, "events": 0, "other": 0}
         ),
         tasks=TaskSection.from_items([]),
-        plan=PlanSection(),
+        plan=PlanSection(reading=[
+            NewsPick(id=101, title="SENTINEL-NEWS-LINK", url="https://example.com/story", why="SENTINEL-WHY-1"),
+            NewsPick(id=102, title="SENTINEL-NEWS-NOLINK", why="SENTINEL-WHY-2"),
+        ]),
     )
 
 
@@ -98,10 +93,9 @@ def test_facts_card_shows_exactly_the_build_facts_lines(monkeypatch):
     for line in build_facts(briefing):
         assert f"<li>{line}</li>" in facts
     assert "<li>Appointment: 09:00 SENTINEL-EVENT</li>" in facts
-    assert "<li>News 101: SENTINEL-NEWS-LINK</li>" in facts
-    # Emails: the count only, never the sender or subject.
-    assert "<li>New emails (last 24 h): 1</li>" in facts
-    assert "SENTINEL-SENDER" not in facts and "SENTINEL-SUBJECT" not in facts
+    # Emails: the counts per category only; news is not a fact any more.
+    assert "<li>Emails: advertising 3, school 0, work 1, events 0, other 0</li>" in facts
+    assert "SENTINEL-NEWS" not in facts
 
 
 @pytest.mark.parametrize(
@@ -109,8 +103,7 @@ def test_facts_card_shows_exactly_the_build_facts_lines(monkeypatch):
     [
         ("weather", "Weather: unavailable"),
         ("schedule", "Appointments: unavailable"),
-        ("emails", "New emails (last 24 h): unavailable"),
-        ("news", "News: unavailable"),
+        ("emails", "Emails: unavailable"),
         ("tasks", "Open tasks: unavailable"),
         ("plan", "Interests: unavailable"),
     ],
@@ -137,27 +130,26 @@ def test_news_link_has_safe_rel(monkeypatch):
 )
 def test_non_http_urls_are_not_linked(monkeypatch, url):
     briefing = sentinel_briefing()
-    briefing.news = NewsSection.from_items([NewsItem(id=103, title="SENTINEL-BADLINK", url=url)])
-    news = card_html(render(monkeypatch, briefing), "news")
+    briefing.plan.reading = [NewsPick(id=103, title="SENTINEL-BADLINK", url=url, why="why")]
+    news = card_html(render(monkeypatch, briefing), "reading")
     assert "SENTINEL-BADLINK" in news
     assert "<a " not in news
 
 
 def test_external_text_is_autoescaped(monkeypatch):
     briefing = sentinel_briefing()
-    briefing.news = NewsSection.from_items([NewsItem(id=104, title="<script>alert(1)</script>")])
+    briefing.plan.reading = [NewsPick(id=104, title="<script>alert(1)</script>", why="<b>why</b>")]
     briefing.weather = WeatherSection.from_items(['<img src=x onerror="x">'])
     html = render(monkeypatch, briefing)
     assert "<script>alert(1)</script>" not in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "<b>why</b>" not in html and "&lt;b&gt;why&lt;/b&gt;" in html
     assert "<img src=x" not in html
 
 
 SECTIONS = {
     # briefing field -> (card css class, section class, text shown when empty)
-    "news": ("news", NewsSection, "No data yet"),
     "schedule": ("tasks", ScheduleSection, "No appointments today"),
-    "emails": ("emails", EmailSection, "No new emails in the last 24 hours"),
 }
 
 
@@ -191,12 +183,55 @@ def test_default_page_without_network():
     # while the date, form and footer still render.
     html = client.get("/").text
     facts = card_html(html, "facts")
-    for line in ["Weather: unavailable", "Appointments: unavailable", "New emails (last 24 h): unavailable",
-                 "News: unavailable", "Open tasks: unavailable", "Interests: unavailable"]:
+    for line in ["Weather: unavailable", "Appointments: unavailable", "Emails: unavailable",
+                 "Open tasks: unavailable", "Interests: unavailable"]:
         assert f"<li>{line}</li>" in facts
     assert "Berlin updates" not in html
     assert "Currently unavailable" in card_html(html, "tasks")
     for old in OLD_PLACEHOLDERS:
         assert old not in html
-    assert "Currently unavailable" in card_html(html, "news")
+    assert "No picks yet" in card_html(html, "reading")
     assert 'action="/ask"' in html
+
+
+# --- U1: removed cards, "Worth reading today", "Show" links ----------------------------
+
+def test_email_list_and_article_list_cards_are_gone(monkeypatch):
+    html = render(monkeypatch, sentinel_briefing())
+    assert 'class="card emails"' not in html and 'class="card news"' not in html
+    assert "Most recent news" not in html and "<h2>Emails</h2>" not in html
+    assert "/nylas/recent-emails" not in html
+
+
+def test_worth_reading_card_shows_title_links_and_why(monkeypatch):
+    card = card_html(render(monkeypatch, sentinel_briefing()), "reading")
+    assert "<h2>Worth reading today</h2>" in card
+    assert '<a href="https://example.com/story" rel="noopener noreferrer" target="_blank">SENTINEL-NEWS-LINK</a>' in card
+    assert '<span class="why">SENTINEL-WHY-1</span>' in card
+    assert "SENTINEL-NEWS-NOLINK" in card and card.count("<a ") == 1
+
+
+def test_worth_reading_empty_state(monkeypatch):
+    briefing = sentinel_briefing()
+    briefing.plan.reading = []
+    card = card_html(render(monkeypatch, briefing), "reading")
+    assert "No picks yet" in card and "<ul>" not in card
+
+
+def test_show_links_only_for_categories_above_zero(monkeypatch):
+    facts = card_html(render(monkeypatch, sentinel_briefing()), "facts")
+    assert '<a href="/emails?category=advertising">Show advertising (3)</a>' in facts
+    assert '<a href="/emails?category=work">Show work (1)</a>' in facts
+    for category in ["school", "events", "other"]:
+        assert f"category={category}" not in facts
+
+
+@pytest.mark.parametrize("emails, line", [
+    (EmailCountSection(status="empty"), "Emails: not sorted yet"),
+    (EmailCountSection.unavailable(), "Emails: unavailable"),
+])
+def test_no_show_links_when_not_sorted_or_unavailable(monkeypatch, emails, line):
+    briefing = sentinel_briefing()
+    briefing.emails = emails
+    facts = card_html(render(monkeypatch, briefing), "facts")
+    assert f"<li>{line}</li>" in facts and "/emails?" not in facts

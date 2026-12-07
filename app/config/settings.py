@@ -35,10 +35,8 @@ class Settings(BaseModel):
     weather_longitude: float = 13.41
     weather_timezone: str = "Europe/Berlin"
     cache_ttl_weather: int = 900  # seconds
-    hn_story_count: int = 5
     cache_ttl_hn: int = 600
     cache_ttl_nylas: int = 60
-    cache_ttl_emails: int = 60
     database_url: str | None = None  # optional; enables storing webhook notifications
     done_task_hours: int = 24  # done tasks are deleted this many hours after done_at
     retention_days: int = 14  # stored daily plans are deleted this many days after created_at
@@ -108,10 +106,8 @@ def get_settings() -> Settings:
         weather_longitude=float(os.getenv("WEATHER_LONGITUDE") or 13.41),
         weather_timezone=os.getenv("WEATHER_TIMEZONE") or "Europe/Berlin",
         cache_ttl_weather=int(os.getenv("CACHE_TTL_WEATHER") or 900),
-        hn_story_count=int(os.getenv("HN_STORY_COUNT") or 5),
         cache_ttl_hn=int(os.getenv("CACHE_TTL_HN") or 600),
         cache_ttl_nylas=int(os.getenv("CACHE_TTL_NYLAS") or 60),
-        cache_ttl_emails=int(os.getenv("CACHE_TTL_EMAILS") or 60),
         database_url=os.getenv("DATABASE_URL") or None,
         done_task_hours=int(os.getenv("DONE_TASK_HOURS") or 24),  # empty value -> 24
         retention_days=int(os.getenv("RETENTION_DAYS") or 14),  # empty value -> 14

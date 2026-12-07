@@ -41,7 +41,7 @@ def plan_lines(plan: PlanSection) -> list[str]:
     lines = [f"Outfit: {plan.outfit}"]
     lines += [f"Bring: {item}" for item in plan.bring]
     lines += [f"Note: {note}" for note in plan.notes]
-    lines += [f"News pick: {item.title}" for item in plan.news]
+    lines += [f"News pick: {item.title}" for item in plan.reading]
     lines.append(f"Mood note: {plan.mood_note}")
     return lines
 

@@ -2,13 +2,15 @@
 
 The Facts card shows exactly these lines, and make_plan() sends exactly these lines,
 so what you see is what the model gets. Pure and offline: no I/O, no logging.
-Email: the count only, never senders, subjects or text. The date is not a fact line:
+Emails: the counts per category from today's sorting (the chain's step 1), never
+senders, subjects or ids. News is not a fact: the news step picks it on its own.
+The date is not a fact line:
 the plan step takes it from the clock. An unavailable source keeps a line that says
 "unavailable".
 """
 
+from app.ai_models.emails import CATEGORIES
 from app.schemas.briefing import Briefing
-from app.services.nylas_service import EMAIL_COUNT
 
 UNAVAILABLE = "unavailable"
 
@@ -45,20 +47,11 @@ def build_facts(briefing: Briefing) -> list[str]:
 
     emails = briefing.emails
     if emails.status == "unavailable":
-        lines.append(f"New emails (last 24 h): {UNAVAILABLE}")
-    elif len(emails.items) >= EMAIL_COUNT:
-        # The Emails card fetches at most EMAIL_COUNT messages, so a full card is a lower bound.
-        lines.append(f"New emails (last 24 h): {EMAIL_COUNT} or more")
+        lines.append(f"Emails: {UNAVAILABLE}")
+    elif emails.status == "empty":
+        lines.append("Emails: not sorted yet")
     else:
-        lines.append(f"New emails (last 24 h): {len(emails.items)}")
-
-    news = briefing.news
-    if news.status == "unavailable":
-        lines.append(f"News: {UNAVAILABLE}")
-    elif news.items:
-        lines += [f"News {item.id}: {item.title}" for item in news.items]
-    else:
-        lines.append("News: none")
+        lines.append("Emails: " + ", ".join(f"{c} {emails.counts.get(c, 0)}" for c in CATEGORIES))
 
     plan = briefing.plan  # the interests live in the same database as the plans
     if plan.status == "unavailable":

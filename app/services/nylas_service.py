@@ -1,6 +1,7 @@
-"""Nylas integration: client factory, OAuth helpers, email, today's calendar events and the inbox card."""
+"""Nylas integration: client factory, OAuth helpers, email, today's calendar events and today's unread emails."""
 
 import logging
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 from typing import Any
@@ -12,7 +13,7 @@ from nylas.models.drafts import EmailName, SendMessageRequest  # EmailName is de
 from pydantic import ValidationError
 
 from app.config import Settings, get_settings
-from app.schemas.briefing import EmailItem, EmailSection, ScheduleItem, ScheduleSection
+from app.schemas.briefing import ScheduleItem, ScheduleSection
 from app.schemas.nylas_email_schema import EmailObject, EmailRequest
 from app.schemas.nylas_event_schema import CalendarEvent, CalendarObject
 from app.services.cache import TTLCache
@@ -72,12 +73,6 @@ def to_email_object(raw: dict[str, Any]) -> EmailObject:
         raise
 
 
-def list_recent_emails(grant_id: str) -> list[EmailObject]:
-    # messages.list returns a ListResponse tuple: (data, request_id, next_cursor, headers).
-    messages = get_nylas_client().messages.list(grant_id, None)[0]
-    return [to_email_object(message.to_dict()) for message in messages]
-
-
 def send_email(grant_id: str, payload: EmailRequest, settings: Settings) -> dict[str, Any]:
     body = SendMessageRequest(
         subject=payload.subject,
@@ -100,7 +95,7 @@ _events_cache = TTLCache()
 
 
 class NylasNotConfiguredError(RuntimeError):
-    """No API key or no grant: the schedule and Emails cards show "unavailable"."""
+    """No API key or no grant: the schedule card and the email line show "unavailable"."""
 
 
 def _list_all(list_page) -> list[dict[str, Any]]:
@@ -255,24 +250,29 @@ def get_schedule_section(grant_id: str | None, settings: Settings) -> ScheduleSe
     return section
 
 
-# --- Newest inbox emails for the briefing -----------------------------------
-# Logging rule: counts only. Never subjects, snippets, senders or addresses.
+# --- Today's unread emails (chain step 1 and the "Show" page) ---------------
+# Logging rule: counts only. Never subjects, senders, addresses or ids.
 #
 # Query parameter names are those of the installed SDK (nylas 6.9.0,
-# nylas.models.messages.ListMessagesQueryParams) and the Nylas v3 "Get all messages"
-# reference. "in" takes a folder/label ID: on Google the inbox label ID is "INBOX";
-# IMAP uses the folder name "INBOX". Microsoft folder IDs are opaque (see README).
-# "received_after" is a Unix timestamp in seconds. Nylas returns messages newest
-# first; we sort again anyway.
+# nylas.models.messages.ListMessagesQueryParams: "in", "unread", "received_after",
+# "limit", "select") and the Nylas v3 "Get all messages" reference. "in" takes a
+# folder/label ID: on Google the inbox label ID is "INBOX"; IMAP uses the folder name
+# "INBOX". Microsoft folder IDs are opaque (see README). "received_after" is a Unix
+# timestamp in seconds. Fetched on request only, never cached, never a body or snippet.
 
-EMAIL_COUNT = 5
-EMAIL_WINDOW_SECONDS = 24 * 60 * 60  # rolling window: now minus 24 hours
+UNREAD_MAX = 20
 EMAIL_INBOX = "INBOX"
 # grant_id is required by the SDK's Message model, so it must stay in the selection.
-EMAIL_FIELDS = "id,grant_id,from,subject,snippet,date,unread"
-SENDER_MAX, SUBJECT_MAX, SNIPPET_MAX = 40, 80, 120
+EMAIL_FIELDS = "id,grant_id,from,subject,date,unread"
+SENDER_MAX, SUBJECT_MAX = 40, 80
 
-_emails_cache = TTLCache()
+
+@dataclass(frozen=True)
+class InboxEmail:
+    id: str  # the Nylas message id: used in memory only, never stored, shown or logged
+    received: int  # Unix seconds
+    sender: str
+    subject: str
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -292,12 +292,12 @@ def _sender(raw: dict[str, Any]) -> str | None:
     return name.strip() or email.strip()
 
 
-def to_email_entry(raw: dict[str, Any]) -> tuple[int, EmailItem] | None:
-    """(timestamp, item) for one raw message dict, or None if it is malformed.
+def to_inbox_email(raw: dict[str, Any]) -> InboxEmail | None:
+    """One raw message dict, or None if it is malformed.
 
     Tolerant on purpose (unlike EmailObject): only a missing id, a missing/invalid
     date or a missing sender address makes a message malformed; a missing subject
-    or snippet gets a default. The timestamp is kept for filtering and ordering only.
+    gets a default.
     """
     timestamp = raw.get("date")
     if not raw.get("id") or not isinstance(timestamp, int) or isinstance(timestamp, bool) or timestamp < 0:
@@ -306,55 +306,41 @@ def to_email_entry(raw: dict[str, Any]) -> tuple[int, EmailItem] | None:
     if sender is None:
         return None
     subject = raw.get("subject") if isinstance(raw.get("subject"), str) else ""
-    snippet = raw.get("snippet") if isinstance(raw.get("snippet"), str) else ""
-    item = EmailItem(
+    return InboxEmail(
+        id=str(raw["id"]),
+        received=timestamp,
         sender=_truncate(sender, SENDER_MAX),
         subject=_truncate(subject, SUBJECT_MAX) or "(no subject)",
-        snippet=_truncate(snippet, SNIPPET_MAX),
-        unread=raw.get("unread") is True,
     )
-    return timestamp, item
 
 
-def list_inbox_emails(grant_id: str, settings: Settings) -> list[EmailItem]:
-    """Up to EMAIL_COUNT inbox messages received in the last 24 hours, newest first.
-
-    One request, no message bodies. Messages older than the window are dropped here
-    too, in case the provider ignores the filter.
-    """
-    now = now_in(ZoneInfo(settings.timezone))
-    cutoff = int(now.timestamp()) - EMAIL_WINDOW_SECONDS
+def list_unread_today(grant_id: str | None, settings: Settings) -> list[InboxEmail]:
+    """Up to UNREAD_MAX unread inbox messages received since local midnight (TIMEZONE),
+    newest first. One request, no bodies. Read or older messages are dropped here too,
+    in case the provider ignores a filter. Raises NylasNotConfiguredError without an API
+    key or grant, and the SDK's errors on failure."""
+    if not settings.nylas_api_key or not grant_id:
+        raise NylasNotConfiguredError("Nylas API key or grant missing")
+    tz = ZoneInfo(settings.timezone)
+    start, _ = day_bounds(today(tz), tz)
     response = get_nylas_client().messages.list(
         grant_id,
         query_params={
             "in": EMAIL_INBOX,
-            "received_after": cutoff,
-            "limit": EMAIL_COUNT,
+            "unread": True,
+            "received_after": start,
+            "limit": UNREAD_MAX,
             "select": EMAIL_FIELDS,
         },
         overrides={"timeout": settings.http_timeout},
     )
     raws = [_drop_none(message.to_dict()) for message in response.data or []]
-    entries = [entry for entry in (to_email_entry(raw) for raw in raws) if entry]
-    skipped = len(raws) - len(entries)
+    wanted = [raw for raw in raws if raw.get("unread") is not False]  # a read message is dropped
+    emails = [email for email in (to_inbox_email(raw) for raw in wanted) if email]
+    skipped = len(wanted) - len(emails)
     if skipped:
-        logger.warning("nylas: skipped %d malformed messages of %d", skipped, len(raws))
-    recent = [entry for entry in entries if entry[0] >= cutoff]
-    if len(recent) < len(entries):
-        logger.info("nylas: dropped %d messages older than 24 h", len(entries) - len(recent))
-    recent.sort(key=lambda entry: entry[0], reverse=True)
-    logger.info("nylas: %d messages fetched, %d shown", len(raws), min(len(recent), EMAIL_COUNT))
-    return [item for _, item in recent[:EMAIL_COUNT]]
-
-
-def get_email_section(grant_id: str | None, settings: Settings) -> EmailSection:
-    """Blocking (Nylas SDK); the briefing runs it in its thread pool."""
-    if not settings.nylas_api_key or not grant_id:
-        raise NylasNotConfiguredError("Nylas API key or grant missing")
-    key = (grant_id,)
-    cached = _emails_cache.get(key)
-    if cached is not None:
-        return cached
-    section = EmailSection.from_items(list_inbox_emails(grant_id, settings))
-    _emails_cache.set(key, section, settings.cache_ttl_emails)
-    return section
+        logger.warning("nylas: skipped %d malformed messages of %d", skipped, len(wanted))
+    emails = [email for email in emails if email.received >= start]
+    emails.sort(key=lambda email: email.received, reverse=True)
+    logger.info("nylas: %d messages fetched, %d unread today", len(raws), min(len(emails), UNREAD_MAX))
+    return emails[:UNREAD_MAX]

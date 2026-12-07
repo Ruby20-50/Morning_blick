@@ -35,9 +35,19 @@ class WeatherSection(_Section):
 
 
 class NewsItem(BaseModel):
-    id: int  # Hacker News item id; offered to the plan model and stored in its picks
+    id: int  # Hacker News item id; offered to the news step (app/ai_models/news.py)
     title: str
     url: str | None = None
+
+
+class NewsPick(BaseModel):
+    """One "Worth reading today" pick. id, title and url are copied by the code from the
+    offered item, never taken from the model; only `why` is model text."""
+
+    id: int
+    title: str
+    url: str | None = None
+    why: str
 
 
 class NewsSection(_Section):
@@ -55,14 +65,24 @@ class ScheduleSection(_Section):
 
 
 class EmailItem(BaseModel):
+    """One row of the "Show" page (GET /emails): never a body or a snippet."""
+
     sender: str  # display name, else address (already truncated)
     subject: str
-    snippet: str = ""
-    unread: bool = False
+    received: str  # "08:12", local time
 
 
-class EmailSection(_Section):
-    items: list[EmailItem] = Field(default_factory=list)
+class EmailCountSection(BaseModel):
+    """Today's email counts per category, from today's stored plan (the chain's step 1).
+    "ok": sorted; "empty": not sorted yet today; "unavailable": no database, or Nylas
+    failed when the plan was made."""
+
+    status: Status = "empty"
+    counts: dict[str, int] = Field(default_factory=dict)  # in category order
+
+    @classmethod
+    def unavailable(cls) -> Self:
+        return cls(status="unavailable")
 
 
 class TaskItem(BaseModel):
@@ -85,9 +105,9 @@ class PlanSection(BaseModel):
     outfit: str = ""
     bring: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
-    news_picks: list[int] = Field(default_factory=list)
-    news: list[NewsItem] = Field(default_factory=list)  # the picks, resolved for display
     mood_note: str = ""
+    reading: list[NewsPick] = Field(default_factory=list)  # "Worth reading today"
+    email_counts: dict[str, int] | None = None  # None: not sorted (Nylas failed or no plan)
     made_at: str = ""  # "08:12", local time
     model_name: str = ""
 
@@ -99,8 +119,7 @@ class PlanSection(BaseModel):
 class Briefing(BaseModel):
     date: DateSection
     weather: WeatherSection
-    news: NewsSection
     schedule: ScheduleSection
-    emails: EmailSection
+    emails: EmailCountSection
     tasks: TaskSection
     plan: PlanSection

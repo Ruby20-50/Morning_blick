@@ -17,7 +17,7 @@ from app.ai_models import client as model_client
 from app.api import ask_routes
 from app.config import Settings, get_settings
 from app.main import create_app
-from app.schemas.briefing import NewsItem, PlanSection, TaskItem, TaskSection
+from app.schemas.briefing import NewsPick, PlanSection, TaskItem, TaskSection
 from app.services.facts import build_facts
 from tests.test_briefing_render import sentinel_briefing
 
@@ -55,7 +55,7 @@ def day_briefing():
     briefing.tasks = TaskSection.from_items([TaskItem(id=1, title="SECRET-TASK call the landlord")])
     briefing.plan = PlanSection(
         status="ok", outfit="SECRET-OUTFIT warm coat", bring=["umbrella"], notes=["SECRET-NOTE start early"],
-        news=[NewsItem(id=101, title="SENTINEL-NEWS-LINK", url="https://example.com/story")],
+        reading=[NewsPick(id=101, title="SENTINEL-NEWS-LINK", url="https://example.com/story", why="w")],
         mood_note="Calm day.", made_at="07:10", model_name="tiny-model",
     )
     return briefing

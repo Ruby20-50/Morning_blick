@@ -85,7 +85,7 @@ def test_percent_underscore_quote_and_backslash_are_literal(factory, keyword, ma
 
 
 def test_percent_alone_matches_nothing(factory):
-    # ("_" alone would match literally: every stored plan has the keys news_picks and mood_note.)
+    # ("_" alone would match literally: every stored plan has the key mood_note.)
     store(factory, days_ago(1))
     assert found_days(["%"]) == []
 
@@ -115,7 +115,7 @@ def test_plan_json_keys_are_stop_words():
 # --- size cap -------------------------------------------------------------------------------
 
 MAX_PLAN = {"outfit": "o" * 200, "bring": ["b" * 80] * 8, "notes": ["n" * 200] * 6,
-            "news_picks": [1, 2, 3, 4, 5], "mood_note": "m" * 200}  # DailyPlan's maximum lengths
+            "mood_note": "m" * 200}  # DailyPlan's maximum lengths (news_picks left the plan in U1)
 
 
 def test_cap_cuts_whole_plans_never_mid_plan(factory):

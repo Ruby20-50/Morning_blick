@@ -15,25 +15,20 @@
     h1 { margin: 0; font-size: 1.75rem; }
     .date { color: #666; }
     .grid {
-      display: grid; grid-template-columns: 1fr 2fr; grid-template-areas: "facts news" "tasks news";
+      display: grid; grid-template-columns: 1fr 2fr; grid-template-areas: "facts reading" "tasks reading";
       gap: 16px; align-items: stretch;
     }
-    .facts { grid-area: facts; } .tasks { grid-area: tasks; } .news { grid-area: news; }
+    .facts { grid-area: facts; } .tasks { grid-area: tasks; } .reading { grid-area: reading; }
     .card { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 16px 18px; }
     .card h2 { margin: 0 0 10px; font-size: 1rem; }
     .card ul { margin: 0; padding-left: 18px; }
     .card li + li { margin-top: 6px; }
     .empty { color: #999; font-style: italic; margin: 0; }
-    /* Emails: provisional full-width row under the grid. */
-    .emails { margin-top: 16px; }
-    .emails ul { list-style: none; padding-left: 0; }
-    .email-sender, .email-subject, .email-snippet { display: block; overflow-wrap: anywhere; }
-    .email-snippet { color: #666; font-size: 0.875rem; }
-    .is-unread .email-sender, .is-unread .email-subject { font-weight: 600; }
-    .unread-dot { color: #1a73e8; }
-    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .email-show { margin: 10px 0 0; font-size: 0.875rem; }
+    .email-show a + a { margin-left: 10px; }
+    .reading .why { display: block; color: #666; font-size: 0.875rem; }
     form { display: flex; gap: 8px; margin-top: 20px; }
-    /* Tasks: full-width row under the Emails card. Scoped so the global form/button styles stay as they are. */
+    /* Tasks: full-width row under the grid. Scoped so the global form/button styles stay as they are. */
     .my-tasks { margin-top: 16px; }
     .my-tasks form { margin-top: 0; }
     .my-tasks .task-new { flex-wrap: wrap; margin-bottom: 12px; }
@@ -73,7 +68,7 @@
     footer a { color: inherit; }
     @media (max-width: 640px) {
       body { padding: 16px; }
-      .grid { grid-template-columns: 1fr; grid-template-areas: "facts" "tasks" "news"; }
+      .grid { grid-template-columns: 1fr; grid-template-areas: "facts" "tasks" "reading"; }
     }
   </style>
 </head>
@@ -112,11 +107,6 @@
         <p class="plan-outfit"><strong>Outfit:</strong> {{ plan.outfit }}</p>
         {% if plan.bring %}<h3>Bring</h3><ul class="plan-bring">{% for item in plan.bring %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}
         {% if plan.notes %}<h3>Notes</h3><ul class="plan-notes">{% for note in plan.notes %}<li>{{ note }}</li>{% endfor %}</ul>{% endif %}
-        {% if plan.news %}<h3>News for you</h3><ul class="plan-news">{% for item in plan.news %}<li>
-          {%- if item.url is http_url -%}
-            <a href="{{ item.url }}" rel="noopener noreferrer" target="_blank">{{ item.title }}</a>
-          {%- else -%}{{ item.title }}{%- endif -%}
-        </li>{% endfor %}</ul>{% endif %}
         <p class="plan-mood">{{ plan.mood_note }}</p>
         <p class="plan-made">Made at {{ plan.made_at }} with {{ plan.model_name }}</p>
         {% if plan_confirm == "delete" %}
@@ -149,34 +139,39 @@
   </section>
 
   <div class="grid">
-    {# build_facts(): exactly the lines the plan model receives; an unavailable source says so. #}
+    {# build_facts(): exactly the lines the plan model receives; an unavailable source says so.
+       The "Show" links are not facts: one per email category with a count above 0. #}
     <section class="card facts">
       <h2>Facts for today's plan</h2>
       <ul>{% for fact in facts %}<li>{{ fact }}</li>{% endfor %}</ul>
+      {% if briefing.emails.status == "ok" %}
+        {% set shown = briefing.emails.counts.items() | selectattr(1) | list %}
+        {% if shown %}
+          <p class="email-show">{% for category, count in shown -%}
+            <a href="/emails?category={{ category | urlencode }}">Show {{ category }} ({{ count }})</a>
+          {%- endfor %}</p>
+        {% endif %}
+      {% endif %}
     </section>
     {% call(item) card("tasks", "Appointments", briefing.schedule, "No appointments today") -%}
       {%- if item.time %}{{ item.time }} {% elif item.all_day %}All day · {% endif %}{{ item.title -}}
     {%- endcall %}
-    {% call(item) card("news", "Most recent news", briefing.news) -%}
-      {%- if item.url is http_url -%}
-        <a href="{{ item.url }}" rel="noopener noreferrer" target="_blank">{{ item.title }}</a>
-      {%- else -%}
-        {{ item.title }}
-      {%- endif -%}
-    {%- endcall %}
+    {# The chain's news step (app/ai_models/news.py), stored with today's plan. Titles and
+       links come from the Hacker News items, never from the model; "why" is model text. #}
+    <section class="card reading">
+      <h2>Worth reading today</h2>
+      {% if briefing.plan.reading %}
+        <ul>{% for pick in briefing.plan.reading %}<li>
+          {%- if pick.url is http_url -%}
+            <a href="{{ pick.url }}" rel="noopener noreferrer" target="_blank">{{ pick.title }}</a>
+          {%- else -%}{{ pick.title }}{%- endif -%}
+          <span class="why">{{ pick.why }}</span>
+        </li>{% endfor %}</ul>
+      {% else %}
+        <p class="empty">No picks yet</p>
+      {% endif %}
+    </section>
   </div>
-
-  {# Plain text only: no links until the email detail page exists. #}
-  {% call(item) card("emails", "Emails", briefing.emails, "No new emails in the last 24 hours") -%}
-    <div class="{{ 'is-unread' if item.unread else 'is-read' }}">
-      <span class="email-sender">
-        {%- if item.unread %}<span class="unread-dot" aria-hidden="true">● </span><span class="visually-hidden">Unread: </span>{% endif -%}
-        {{ item.sender -}}
-      </span>
-      <span class="email-subject">{{ item.subject }}</span>
-      {%- if item.snippet %}<span class="email-snippet">{{ item.snippet }}</span>{% endif %}
-    </div>
-  {%- endcall %}
 
   {# Manual tasks (stored in the database, never written to the calendar). Separate from the
      "Appointments" card, which shows calendar events. Open tasks first, done tasks below. #}

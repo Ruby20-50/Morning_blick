@@ -5,10 +5,7 @@ from datetime import date
 from app.schemas.briefing import (
     Briefing,
     DateSection,
-    EmailItem,
-    EmailSection,
-    NewsItem,
-    NewsSection,
+    EmailCountSection,
     PlanSection,
     ScheduleItem,
     ScheduleSection,
@@ -33,10 +30,7 @@ def briefing(**sections) -> Briefing:
                 TaskItem(id=3, title="DONE-TASK", done=True),
             ]
         ),
-        emails=EmailSection.from_items(
-            [EmailItem(sender="SECRET-SENDER", subject="SECRET-SUBJECT", snippet="SECRET-SNIPPET")]
-        ),
-        news=NewsSection.from_items([NewsItem(id=9001, title="Show HN: Tea"), NewsItem(id=9005, title="Ask HN")]),
+        emails=EmailCountSection(status="ok", counts={"advertising": 3, "school": 2, "work": 1, "events": 1, "other": 0}),
         plan=PlanSection(status="empty", interests="Python, cycling"),
     )
     values.update(sections)
@@ -51,9 +45,7 @@ def test_all_sources_ok_in_order():
         "Appointment: all day Conference",
         "Open task: Buy milk (due 2026-12-08)",
         "Open task: Read chapter 3",
-        "New emails (last 24 h): 1",
-        "News 9001: Show HN: Tea",
-        "News 9005: Ask HN",
+        "Emails: advertising 3, school 2, work 1, events 1, other 0",
         "Interests: Python, cycling",
     ]
 
@@ -64,9 +56,17 @@ def test_open_tasks_are_included_done_tasks_are_not():
     assert "DONE-TASK" not in text
 
 
-def test_emails_are_a_count_never_sender_subject_or_text():
-    text = "\n".join(build_facts(briefing()))
-    assert "SECRET" not in text
+def test_emails_are_counts_per_category_in_fixed_order_missing_ones_are_0():
+    facts = build_facts(briefing(emails=EmailCountSection(status="ok", counts={"work": 2, "advertising": 1})))
+    assert "Emails: advertising 1, school 0, work 2, events 0, other 0" in facts
+
+
+def test_emails_not_sorted_yet():
+    assert "Emails: not sorted yet" in build_facts(briefing(emails=EmailCountSection(status="empty")))
+
+
+def test_no_news_lines():
+    assert not any(line.startswith("News") for line in build_facts(briefing()))
 
 
 def test_no_date_line():
@@ -79,8 +79,7 @@ def test_empty_sources():
             weather=WeatherSection.from_items([]),
             schedule=ScheduleSection.from_items([]),
             tasks=TaskSection.from_items([TaskItem(id=3, title="x", done=True)]),
-            emails=EmailSection.from_items([]),
-            news=NewsSection.from_items([]),
+            emails=EmailCountSection(status="empty"),
             plan=PlanSection(status="empty"),
         )
     )
@@ -88,8 +87,7 @@ def test_empty_sources():
         "Weather: no data",
         "Appointments today: none",
         "Open tasks: none",
-        "New emails (last 24 h): 0",
-        "News: none",
+        "Emails: not sorted yet",
         "Interests: not set",
     ]
 
@@ -100,8 +98,7 @@ def test_unavailable_sources_keep_their_line():
             weather=WeatherSection.unavailable(),
             schedule=ScheduleSection.unavailable(),
             tasks=TaskSection.unavailable(),
-            emails=EmailSection.unavailable(),
-            news=NewsSection.unavailable(),
+            emails=EmailCountSection.unavailable(),
             plan=PlanSection.unavailable(),
         )
     )
@@ -109,14 +106,6 @@ def test_unavailable_sources_keep_their_line():
         "Weather: unavailable",
         "Appointments: unavailable",
         "Open tasks: unavailable",
-        "New emails (last 24 h): unavailable",
-        "News: unavailable",
+        "Emails: unavailable",
         "Interests: unavailable",
     ]
-
-
-def test_a_full_email_card_is_a_lower_bound():
-    five = EmailSection.from_items([EmailItem(sender="s", subject="x")] * 5)
-    assert "New emails (last 24 h): 5 or more" in build_facts(briefing(emails=five))
-    four = EmailSection.from_items([EmailItem(sender="s", subject="x")] * 4)
-    assert "New emails (last 24 h): 4" in build_facts(briefing(emails=four))

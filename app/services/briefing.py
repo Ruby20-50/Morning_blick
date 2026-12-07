@@ -19,14 +19,12 @@ from app.config import Settings
 from app.schemas.briefing import (
     Briefing,
     DateSection,
-    EmailSection,
-    NewsSection,
     PlanSection,
     ScheduleSection,
     TaskSection,
     WeatherSection,
 )
-from app.services import hackernews, http, nylas_service, plans, tasks, weather
+from app.services import http, nylas_service, plans, tasks, weather
 
 logger = logging.getLogger(__name__)
 
@@ -104,16 +102,16 @@ def run_providers(providers: Providers, timeout: float) -> dict[str, object]:
 def build_briefing(
     settings: Settings, *, client: httpx2.Client | None = None, grant_id: str | None = None
 ) -> Briefing:
-    """All providers concurrently; the Nylas SDK is blocking and runs in the same pool."""
+    """All providers concurrently; the Nylas SDK is blocking and runs in the same pool.
+    News and emails are not fetched here: the chain (POST /plan) does that, and the
+    page shows its stored results (the plan's picks and email counts)."""
     own_client = client is None
     if own_client:
         client = http.make_http_client(settings)
     try:
         providers: Providers = {
             "weather": (lambda: weather.get_weather_section(client, settings), WeatherSection),
-            "news": (lambda: hackernews.get_news_section(client, settings), NewsSection),
             "schedule": (lambda: nylas_service.get_schedule_section(grant_id, settings), ScheduleSection),
-            "emails": (lambda: nylas_service.get_email_section(grant_id, settings), EmailSection),
             "tasks": (lambda: tasks.get_task_section(settings), TaskSection),
             "plan": (lambda: plans.get_plan_section(settings), PlanSection),
         }
@@ -123,13 +121,11 @@ def build_briefing(
             client.close()
 
     plan = results["plan"]
-    plan.news = plans.picked_news(plan.news_picks, results["news"])
     return Briefing(
         date=DateSection(label=today_label(settings)),
         weather=results["weather"],
-        news=results["news"],
         schedule=results["schedule"],
-        emails=results["emails"],
+        emails=plans.email_count_section(plan),
         tasks=results["tasks"],
         plan=plan,
     )

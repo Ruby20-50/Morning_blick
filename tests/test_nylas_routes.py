@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from nylas import Client
 from nylas.models.auth import CodeExchangeResponse
 from nylas.models.messages import Message
-from nylas.models.response import ListResponse, Response
+from nylas.models.response import Response
 
 from app.config import Settings, get_settings
 from app.main import create_app
@@ -109,59 +109,41 @@ def test_unknown_session_cookie_gets_new_id(make_client):
 
 # --- grant id dependency ----------------------------------------------------
 
+# (Used /nylas/recent-emails until U1 removed it; /nylas/send-email has the same dependency.)
+SEND = dict(json={"subject": "Hi", "body": "x", "to_email": "bob@example.com"})
+
+
 def test_grant_dependency_env(fake_client, make_client):
-    fake_client.messages.list.return_value = ListResponse(data=[], request_id="r1")
-    response = make_client(nylas_grant_id="env-grant").get("/nylas/recent-emails")
+    fake_client.messages.send.return_value = Response(data=sdk_message(id="sent-1"), request_id="r2")
+    response = make_client(nylas_grant_id="env-grant").post("/nylas/send-email", **SEND)
     assert response.status_code == 200
-    assert fake_client.messages.list.call_args.args == ("env-grant", None)
+    assert fake_client.messages.send.call_args.args == ("env-grant",)
 
 
 def test_grant_dependency_session(fake_client, make_client):
     fake_client.auth.exchange_code_for_token.return_value = CodeExchangeResponse(
         access_token="tok", grant_id="session-grant", scope="email", expires_in=3600
     )
-    fake_client.messages.list.return_value = ListResponse(data=[], request_id="r1")
+    fake_client.messages.send.return_value = Response(data=sdk_message(id="sent-1"), request_id="r2")
     client = make_client()
     client.get("/oauth/exchange", params={"code": "abc"}, follow_redirects=False)
-    assert client.get("/nylas/recent-emails").status_code == 200
-    assert fake_client.messages.list.call_args.args == ("session-grant", None)
+    assert client.post("/nylas/send-email", **SEND).status_code == 200
+    assert fake_client.messages.send.call_args.args == ("session-grant",)
 
 
 def test_grant_dependency_401(fake_client, make_client):
-    response = make_client().get("/nylas/recent-emails")
+    response = make_client().post("/nylas/send-email", **SEND)
     assert response.status_code == 401
     assert response.json() == {"detail": "Not authenticated"}
+    fake_client.messages.send.assert_not_called()
+
+
+# --- send (recent emails removed in U1) ----------------------------------------
+
+def test_recent_emails_route_is_gone(fake_client, make_client):
+    # It returned full message bodies; the "Show" page (GET /emails) replaces it.
+    assert make_client(nylas_grant_id="g").get("/nylas/recent-emails").status_code == 404
     fake_client.messages.list.assert_not_called()
-
-
-# --- recent emails / send ---------------------------------------------------
-
-def test_recent_emails_shape(fake_client, make_client):
-    fake_client.messages.list.return_value = ListResponse(data=[sdk_message()], request_id="r1")
-    response = make_client(nylas_grant_id="g").get("/nylas/recent-emails")
-    assert response.status_code == 200
-    [email] = response.json()
-    assert email["from"] == [{"email": "alice@example.com", "name": "Alice"}]
-    assert "from_" not in email
-    assert email["bcc"] == [] and email["attachments"] == []
-    assert email["subject"] == "Morning"
-
-
-def test_recent_emails_invalid_data_logs_fields(fake_client, make_client, caplog):
-    fake_client.messages.list.return_value = ListResponse(data=[sdk_message(subject=None)], request_id="r1")
-    with caplog.at_level(logging.ERROR):
-        response = make_client(nylas_grant_id="g").get("/nylas/recent-emails")
-    assert response.status_code == 500
-    assert response.json() == {"detail": "Could not fetch emails"}
-    assert "subject (missing)" in caplog.text
-
-
-def test_recent_emails_generic_error(fake_client, make_client):
-    fake_client.messages.list.side_effect = Exception("api key sk-123 rejected")
-    response = make_client(nylas_grant_id="g").get("/nylas/recent-emails")
-    assert response.status_code == 500
-    assert response.json() == {"detail": "Could not fetch emails"}
-    assert "sk-123" not in response.text
 
 
 def test_send_email(fake_client, make_client):
@@ -209,12 +191,11 @@ PRIVATE_ERROR = "token sk-SECRET-1 for alice@example.com rejected at https://api
     [
         ("auth.exchange_code_for_token", ("get", "/oauth/exchange", {"params": {"code": "SECRET-CODE"}}),
          "Nylas OAuth code exchange failed: RuntimeError"),
-        ("messages.list", ("get", "/nylas/recent-emails", {}), "Fetching recent emails failed: RuntimeError"),
         ("messages.send", ("post", "/nylas/send-email",
                            {"json": {"subject": "SECRET-SUBJECT", "body": "SECRET-BODY", "to_email": "bob@example.com"}}),
          "Sending email failed: RuntimeError"),
     ],
-    ids=["oauth-exchange", "recent-emails", "send-email"],
+    ids=["oauth-exchange", "send-email"],
 )
 def test_failing_nylas_call_logs_only_the_exception_type(fake_client, make_client, caplog, call, request_args, expected):
     target = fake_client
