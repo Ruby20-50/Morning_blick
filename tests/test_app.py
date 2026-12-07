@@ -17,9 +17,10 @@ def test_index_page():
     assert "Morning Blick" in response.text
 
 
-def test_ask_echoes_the_question():
+def test_ask_no_longer_echoes():
     response = client.post("/ask", data={"question": "What first?"})
-    assert response.json() == {"question": "What first?", "answer": "You asked: What first?"}
+    assert response.headers["content-type"].startswith("text/html")
+    assert "You asked:" not in response.text
 
 
 def test_ask_with_invalid_utf8_is_not_a_500():
@@ -27,4 +28,4 @@ def test_ask_with_invalid_utf8_is_not_a_500():
         "/ask", content=b"question=caf%E9+\xff", headers={"content-type": "application/x-www-form-urlencoded"}
     )
     assert response.status_code == 200
-    assert response.json()["question"].startswith("caf")
+    assert "caf" in response.text

@@ -9,9 +9,11 @@ from pathlib import Path
 os.environ["ALLOWED_HOSTS"] = "127.0.0.1,localhost,testserver"
 
 import httpx2
+import ollama
 import pytest
 import requests
 
+from app.ai_models import client as model_client
 from app.config import get_settings
 from app.services import cache, http
 
@@ -42,6 +44,24 @@ def no_nylas_network(monkeypatch):
         raise requests.ConnectionError("network access is disabled in tests")
 
     monkeypatch.setattr(requests, "request", refuse)
+
+
+class _RefusingOllamaClient:
+    def __init__(self, **kwargs):
+        pass
+
+    def chat(self, **kwargs):
+        raise ConnectionError("model access is disabled in tests")
+
+
+@pytest.fixture(autouse=True)
+def no_model_server(monkeypatch):
+    """The real .env may set MODEL_NAME: no test may reach a real Ollama server.
+    Tests that need answers install their own fake ollama.Client."""
+    monkeypatch.setattr(ollama, "Client", _RefusingOllamaClient)
+    model_client._client.cache_clear()
+    yield
+    model_client._client.cache_clear()
 
 
 @pytest.fixture(autouse=True)

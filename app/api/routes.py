@@ -6,15 +6,17 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from app.api.forms import form_fields
 from app.config import Settings, get_settings
 from app.services.briefing import build_briefing
 from app.services.facts import build_facts
 from app.services.http import is_http_url
+from app.services.plans import DONE_MESSAGES as PLAN_DONE
 from app.services.plans import ERROR_MESSAGES as PLAN_ERRORS
 from app.services.tasks import ERROR_MESSAGES as TASK_ERRORS
 
 router = APIRouter()
+# ?plan_confirm=<value> shows a plain "are you sure" line on the plan card (no JavaScript).
+PLAN_CONFIRM = {"delete", "delete_all"}
 templates = Jinja2Templates(directory=Path(__file__).resolve().parents[1] / "templates")
 templates.env.tests["http_url"] = is_http_url
 
@@ -31,19 +33,16 @@ def index(request: Request, settings: Settings = Depends(get_settings)) -> HTMLR
     briefing = build_briefing(settings, grant_id=optional_grant_id(request, settings))
     facts = build_facts(briefing)  # exactly the lines the plan model receives
     # Only known codes map to a fixed text; anything else in the URL is ignored.
+    confirm = request.query_params.get("plan_confirm")
     context = {
         "briefing": briefing,
         "facts": facts,
         "task_error": TASK_ERRORS.get(request.query_params.get("task_error", "")),
         "plan_error": PLAN_ERRORS.get(request.query_params.get("plan_error", "")),
+        "plan_done": PLAN_DONE.get(request.query_params.get("plan_done", "")),
+        "plan_confirm": confirm if confirm in PLAN_CONFIRM else None,
     }
     return templates.TemplateResponse(request, "index.html", context)
-
-
-@router.post("/ask")
-async def ask(request: Request) -> dict[str, str]:
-    question = (await form_fields(request)).get("question", "")
-    return {"question": question, "answer": f"You asked: {question}"}
 
 
 @router.get("/health")

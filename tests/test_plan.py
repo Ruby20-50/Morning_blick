@@ -20,7 +20,7 @@ from app.config import Settings, get_settings
 from app.database.models import AppMeta, Base, DailyPlanRecord
 from app.main import create_app
 from app.schemas.briefing import NewsItem, NewsSection, PlanSection
-from app.services import plans, tasks
+from app.services import cleanup, plans, tasks
 
 FAKE_URL = "postgresql+psycopg://user:pw@db.invalid:5432/postgres"  # dummy; replaced by SQLite
 TODAY = date(2026, 12, 7)
@@ -81,7 +81,7 @@ def factory(monkeypatch, tmp_path):
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     monkeypatch.setattr(tasks, "get_sessionmaker", lambda: factory)
-    tasks.reset_cleanup_throttle()
+    cleanup.reset_cleanup_throttle()
     monkeypatch.setattr(plans, "plan_date", lambda settings: TODAY)
     yield factory
     engine.dispose()

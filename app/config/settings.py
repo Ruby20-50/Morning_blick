@@ -41,9 +41,11 @@ class Settings(BaseModel):
     cache_ttl_emails: int = 60
     database_url: str | None = None  # optional; enables storing webhook notifications
     done_task_hours: int = 24  # done tasks are deleted this many hours after done_at
+    retention_days: int = 14  # stored daily plans are deleted this many days after created_at
     # Local language model (Ollama). No model name means "not configured".
     model_name: str | None = None
     ollama_url: str = "http://localhost:11434"
+    confidence_threshold: float = 0.7  # chat router: a lower score asks to rephrase
     model_timeout: float = 120.0  # seconds; CPU-only models are slow, the first call loads the model
 
     @field_validator("allowed_hosts", mode="before")
@@ -59,6 +61,20 @@ class Settings(BaseModel):
             if "/" in host or re.search(r":\d+$", host):
                 raise ValueError(f"ALLOWED_HOSTS takes host names only, without scheme or port, got {host!r}")
         return hosts or list(DEFAULT_ALLOWED_HOSTS)
+
+    @field_validator("confidence_threshold")
+    @classmethod
+    def _confidence_threshold_0_to_1(cls, value: float) -> float:
+        if not 0 <= value <= 1:
+            raise ValueError(f"CONFIDENCE_THRESHOLD must be between 0 and 1, got {value}")
+        return value
+
+    @field_validator("retention_days")
+    @classmethod
+    def _retention_days_positive(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError(f"RETENTION_DAYS must be 1 or more (days a stored plan is kept), got {value}")
+        return value
 
     @field_validator("done_task_hours")
     @classmethod
@@ -98,7 +114,9 @@ def get_settings() -> Settings:
         cache_ttl_emails=int(os.getenv("CACHE_TTL_EMAILS") or 60),
         database_url=os.getenv("DATABASE_URL") or None,
         done_task_hours=int(os.getenv("DONE_TASK_HOURS") or 24),  # empty value -> 24
+        retention_days=int(os.getenv("RETENTION_DAYS") or 14),  # empty value -> 14
         model_name=(os.getenv("MODEL_NAME") or "").strip() or None,
         ollama_url=(os.getenv("OLLAMA_URL") or "http://localhost:11434").rstrip("/"),
         model_timeout=float(os.getenv("MODEL_TIMEOUT") or 120),
+        confidence_threshold=float(os.getenv("CONFIDENCE_THRESHOLD") or 0.7),  # empty value -> 0.7
     )

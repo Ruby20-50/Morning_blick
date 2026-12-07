@@ -8,8 +8,6 @@ are never deleted automatically.
 
 import logging
 import re
-import threading
-import time
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import delete, func, select
@@ -19,13 +17,13 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.database.models import Task, utc_now
 from app.database.session import get_sessionmaker
+from app.services.cleanup import run_throttled
 from app.schemas.briefing import TaskItem, TaskSection
 
 logger = logging.getLogger(__name__)
 
 TITLE_MAX = 200
 MAX_OPEN_TASKS = 200
-CLEANUP_INTERVAL_SECONDS = 600  # page loads run the cleanup at most this often
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 # Error codes travel in the redirect URL; the page maps them to these fixed texts,
@@ -139,30 +137,9 @@ def cleanup_done_tasks(settings: Settings, now: datetime | None = None) -> int |
     return deleted
 
 
-# In-memory throttle: monotonic time of the last cleanup attempt (per process).
-_cleanup_lock = threading.Lock()
-_last_cleanup: float | None = None
-
-
-def reset_cleanup_throttle() -> None:
-    global _last_cleanup
-    with _cleanup_lock:
-        _last_cleanup = None
-
-
 def maybe_cleanup_done_tasks(settings: Settings) -> int | None:
-    """Run cleanup_done_tasks unless an attempt started less than
-    CLEANUP_INTERVAL_SECONDS ago. A failed attempt counts too, so an unreachable
-    database is not retried (with its connect timeout) on every page load."""
-    global _last_cleanup
-    if not settings.database_url:
-        return None
-    now = time.monotonic()
-    with _cleanup_lock:
-        if _last_cleanup is not None and now - _last_cleanup < CLEANUP_INTERVAL_SECONDS:
-            return None
-        _last_cleanup = now
-    return cleanup_done_tasks(settings)
+    """cleanup_done_tasks, at most once per cleanup.CLEANUP_INTERVAL_SECONDS (page loads)."""
+    return run_throttled("tasks", settings, lambda s: cleanup_done_tasks(s))  # looked up at call time
 
 
 def list_tasks(db: Session) -> list[TaskItem]:

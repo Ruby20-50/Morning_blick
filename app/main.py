@@ -9,6 +9,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from app import __version__
 from app.api.access_log import install_access_log_filter
+from app.api.ask_routes import router as ask_router
 from app.api.csrf import CSRFMiddleware
 from app.api.nylas_routes import router as nylas_router
 from app.api.plan_routes import router as plan_router
@@ -17,6 +18,7 @@ from app.api.task_routes import router as task_router
 from app.api.session import SessionMiddleware
 from app.config import get_settings
 from app.database.session import init_db
+from app.services.plans import cleanup_old_plans
 from app.services.tasks import cleanup_done_tasks
 
 
@@ -27,8 +29,10 @@ async def lifespan(application: FastAPI):
     # Create missing tables at startup. Without DATABASE_URL, or with an unreachable
     # database, init_db logs one line and the app runs without storage.
     if await run_in_threadpool(init_db):
-        # Delete done tasks older than DONE_TASK_HOURS; never raises.
+        # Delete done tasks older than DONE_TASK_HOURS and plans older than
+        # RETENTION_DAYS; neither raises.
         await run_in_threadpool(cleanup_done_tasks, get_settings())
+        await run_in_threadpool(cleanup_old_plans, get_settings())
     yield
 
 
@@ -48,6 +52,7 @@ def create_app() -> FastAPI:
     application.include_router(nylas_router)
     application.include_router(task_router)
     application.include_router(plan_router)
+    application.include_router(ask_router)
     return application
 
 

@@ -16,7 +16,7 @@ from sqlalchemy.orm import sessionmaker
 from app.config import Settings, get_settings
 from app.database.models import Base, Task
 from app.main import create_app
-from app.services import tasks
+from app.services import cleanup, tasks
 
 FAKE_URL = "postgresql+psycopg://user:pw@db.invalid:5432/postgres"  # dummy; replaced by SQLite
 SECRET_TITLE = "SECRET-TITLE-call-the-landlord"
@@ -27,9 +27,9 @@ NOW = datetime(2026, 12, 6, 8, 0, tzinfo=timezone.utc)
 
 @pytest.fixture(autouse=True)
 def fresh_throttle():
-    tasks.reset_cleanup_throttle()
+    cleanup.reset_cleanup_throttle()
     yield
-    tasks.reset_cleanup_throttle()
+    cleanup.reset_cleanup_throttle()
 
 
 @pytest.fixture
@@ -346,13 +346,13 @@ def test_page_load_hides_an_expired_done_task(client, factory):
 
 def test_page_load_cleanup_is_throttled_to_once_per_10_minutes(monkeypatch, client, factory):
     clock = [1000.0]
-    monkeypatch.setattr(tasks.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(cleanup.time, "monotonic", lambda: clock[0])
     calls = []
     monkeypatch.setattr(tasks, "cleanup_done_tasks", lambda settings: calls.append(1) or 0)
 
     client.get("/")
     client.get("/")
-    clock[0] += tasks.CLEANUP_INTERVAL_SECONDS - 1
+    clock[0] += cleanup.CLEANUP_INTERVAL_SECONDS - 1
     client.get("/")
     assert len(calls) == 1
     clock[0] += 1

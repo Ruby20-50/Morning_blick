@@ -65,6 +65,10 @@
     .plan form { margin-top: 10px; }
     .plan .plan-interests input[type="text"] { padding: 8px 10px; }
     .plan .plan-interests button { padding: 8px 16px; background: #fff; color: #1f1f1f; }
+    .plan .plan-done { color: #1e6b34; }
+    .plan .plan-confirm { margin: 10px 0; }
+    .plan .plan-confirm form { display: inline; margin: 0 8px; }
+    .plan .plan-delete-all { margin-top: 10px; font-size: 0.875rem; }
     footer { margin-top: 20px; color: #666; font-size: 0.875rem; }
     footer a { color: inherit; }
     @media (max-width: 640px) {
@@ -99,6 +103,7 @@
   <section class="card plan" id="plan">
     <h2>Today's plan</h2>
     {% if plan_error %}<p class="task-error" role="alert">{{ plan_error }}</p>{% endif %}
+    {% if plan_done %}<p class="plan-done" role="status">{{ plan_done }}</p>{% endif %}
     {% set plan = briefing.plan %}
     {% if plan.status == "unavailable" %}
       <p class="empty">Plans need the database</p>
@@ -114,6 +119,14 @@
         </li>{% endfor %}</ul>{% endif %}
         <p class="plan-mood">{{ plan.mood_note }}</p>
         <p class="plan-made">Made at {{ plan.made_at }} with {{ plan.model_name }}</p>
+        {% if plan_confirm == "delete" %}
+          <div class="plan-confirm">Delete today's plan?
+            <form action="/plan/delete" method="post"><button type="submit">Yes, delete</button></form>
+            <a href="/#plan">Cancel</a>
+          </div>
+        {% else %}
+          <p><a href="/?plan_confirm=delete#plan">Delete</a></p>
+        {% endif %}
       {% else %}
         <p class="empty">No plan yet</p>
       {% endif %}
@@ -124,6 +137,14 @@
         <input type="text" name="interests" maxlength="300" value="{{ plan.interests or '' }}" placeholder="Your interests (for example: Python, cycling, local news)" aria-label="Your interests">
         <button type="submit">Save interests</button>
       </form>
+      {% if plan_confirm == "delete_all" %}
+        <div class="plan-confirm">Delete all stored plans, including today's? Your interests and tasks stay.
+          <form action="/plan/delete-all" method="post"><button type="submit">Yes, delete all</button></form>
+          <a href="/#plan">Cancel</a>
+        </div>
+      {% else %}
+        <p class="plan-delete-all"><a href="/?plan_confirm=delete_all#plan">Delete all stored plans</a></p>
+      {% endif %}
     {% endif %}
   </section>
 
@@ -199,7 +220,7 @@
   </section>
 
   <form action="/ask" method="post">
-    <input type="text" name="question" placeholder="Ask your assistant" aria-label="Ask your assistant" required>
+    <input type="text" name="question" maxlength="500" placeholder="Ask your assistant about your day" aria-label="Ask your assistant" required>
     <button type="submit">Send</button>
   </form>
 

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ask your assistant - Morning Blick</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 24px; background: #f6f6f4; color: #1f1f1f;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.5;
+    }
+    main { max-width: 720px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 20px 24px; }
+    h1 { margin: 0 0 16px; font-size: 1.5rem; }
+    .label { color: #666; font-size: 0.875rem; margin: 12px 0 2px; }
+    .text { margin: 0; white-space: pre-line; }
+    .error { color: #a12622; }
+    .notice { color: #6b4e00; }
+    a { color: inherit; }
+    .actions { display: flex; gap: 8px; margin-top: 12px; }
+    .actions button { padding: 6px 14px; font: inherit; cursor: pointer; }
+  </style>
+</head>
+<body>
+<main>
+  {# Every value is HTML-escaped (autoescape). Errors and notices are fixed texts from
+     app/api/ask_routes.py and the model client, never model output. #}
+  <h1>Ask your assistant</h1>
+  {% if question %}
+    <p class="label">Your question</p>
+    <p class="text question">{{ question }}</p>
+  {% endif %}
+  {% if description %}
+    <p class="text description">Understood as: {{ description }}</p>
+  {% endif %}
+  {% if error %}<p class="text error" role="alert">{{ error }}</p>{% endif %}
+  {% if notice %}<p class="text notice">{{ notice }}</p>{% endif %}
+  {% if answer %}
+    <p class="label">Answer</p>
+    <p class="text answer">{{ answer }}</p>
+    {# Listed by the code: the past plans the model was given, not something it cited. #}
+    <p class="label">Past plans given to the model</p>
+    <p class="text sources">{{ sources | join(", ") if sources else "none" }}</p>
+  {% endif %}
+  {# A proposal only: nothing is stored until Approve. Approve posts to POST /tasks,
+     which validates title and due date like a task typed by hand. #}
+  {% if proposal_title %}
+    <p class="label">Proposed task</p>
+    <p class="text proposal-title">{{ proposal_title }}</p>
+    <p class="text proposal-due">Due: {{ proposal_due or "no due date" }}</p>
+    <div class="actions">
+      <form action="/tasks" method="post">
+        <input type="hidden" name="title" value="{{ proposal_title }}">
+        <input type="hidden" name="due_date" value="{{ proposal_due }}">
+        <button type="submit">Approve</button>
+      </form>
+      <form action="/ask/discard" method="post">
+        <button type="submit">Discard</button>
+      </form>
+    </div>
+  {% endif %}
+  <p><a href="/">Back to Morning Blick</a></p>
+</main>
+</body>
+</html>

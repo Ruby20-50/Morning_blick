@@ -15,8 +15,8 @@ async def form_fields(request: Request) -> dict[str, str]:
     return {key: values[0] for key, values in form.items()}
 
 
-def back_to(anchor: str, error_param: str, error: str | None = None) -> RedirectResponse:
-    """303 to the start page at `anchor`, with a fixed error code in `error_param`.
-    303: the browser follows with GET, so a reload does not resend the form."""
-    url = f"/?{error_param}={error}#{anchor}" if error else f"/#{anchor}"
+def back_to(anchor: str, param: str, code: str | None = None) -> RedirectResponse:
+    """303 to the start page at `anchor`, with a fixed code (an error, or a done message)
+    in `param`. 303: the browser follows with GET, so a reload does not resend the form."""
+    url = f"/?{param}={code}#{anchor}" if code else f"/#{anchor}"
     return RedirectResponse(url, status_code=303)

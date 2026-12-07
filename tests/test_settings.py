@@ -92,3 +92,37 @@ def test_every_app_key_is_in_the_readme_config_table():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     table = readme.split("## Configuration (`.env`)")[1].split("\n## ")[0]
     assert {key for key in app_keys() if f"`{key}`" not in table} == set()
+
+
+# --- RETENTION_DAYS ---------------------------------------------------------------
+
+def test_retention_days_default_empty_and_value(env, monkeypatch):
+    monkeypatch.delenv("RETENTION_DAYS", raising=False)
+    assert env()().retention_days == 14
+    assert env(RETENTION_DAYS="")().retention_days == 14  # key present, no value
+    assert env(RETENTION_DAYS="30")().retention_days == 30
+
+
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_retention_days_below_one_stops_startup(env, value):
+    env(RETENTION_DAYS=value)
+    with pytest.raises(ValidationError, match=f"RETENTION_DAYS must be 1 or more .*got {value}"):
+        create_app()
+
+
+# --- CONFIDENCE_THRESHOLD -----------------------------------------------------------
+
+def test_confidence_threshold_default_empty_and_value(env, monkeypatch):
+    monkeypatch.delenv("CONFIDENCE_THRESHOLD", raising=False)
+    assert env()().confidence_threshold == 0.7
+    assert env(CONFIDENCE_THRESHOLD="")().confidence_threshold == 0.7  # key present, no value
+    assert env(CONFIDENCE_THRESHOLD="0")().confidence_threshold == 0.0
+    assert env(CONFIDENCE_THRESHOLD="1")().confidence_threshold == 1.0
+    assert env(CONFIDENCE_THRESHOLD="0.85")().confidence_threshold == 0.85
+
+
+@pytest.mark.parametrize("value", ["-0.1", "1.5", "nan"])
+def test_confidence_threshold_outside_0_to_1_stops_startup(env, value):
+    env(CONFIDENCE_THRESHOLD=value)
+    with pytest.raises(ValidationError, match="CONFIDENCE_THRESHOLD must be between 0 and 1"):
+        create_app()
