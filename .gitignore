@@ -30,12 +30,11 @@ wheels/
 /models/
 
 # exclude data from source control by default
-/data/
 
 *.egg-info/
 build/*.zip
 docs/cloudflared-config.yml
 cloudflared-linux-amd64.deb
-.claude/
-.zip
+.claude
+*.zip
 *.sql
