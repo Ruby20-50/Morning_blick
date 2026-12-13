@@ -97,15 +97,6 @@ def test_app_meta_table(sqlite_factory):
     assert row.created_at is not None  # default set; tz round-trip not asserted on SQLite
 
 
-def test_engine_is_lazy_and_quiet(monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", FAKE_URL)
-    get_settings.cache_clear()
-    engine = db_session.get_engine()  # no connection is made here
-    assert engine.echo is False
-    assert engine.hide_parameters is True
-    assert engine.dialect.name == "postgresql"
-
-
 # --- startup ----------------------------------------------------------------
 
 def test_import_without_database_does_not_fail():

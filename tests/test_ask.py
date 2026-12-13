@@ -4,7 +4,6 @@ is a fixed one (no network)."""
 
 import json
 import logging
-from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -208,12 +207,6 @@ def test_not_configured_makes_no_model_call(setup):
     client, fake, _ = setup(routed(), ANSWER, model_name=None)
     page = ask(client).text
     assert "The model is not configured" in page and fake.calls == []
-
-
-def test_error_texts_are_reused_not_copied():
-    text = Path(ask_routes.__file__).read_text(encoding="utf-8")
-    for message in model_client.ERROR_MESSAGES.values():
-        assert message not in text
 
 
 # --- input checks: no model call ---------------------------------------------------

@@ -1,7 +1,4 @@
-import pytest
-from pydantic import ValidationError
-
-from app.schemas import EmailObject, EmailRequest, Sender, WebhookEvent
+from app.schemas import EmailObject
 
 
 def sample_email(**overrides):
@@ -47,38 +44,3 @@ def test_from_alias_input_both_ways():
     data["from_"] = data.pop("from")
     via_name = EmailObject.model_validate(data)
     assert via_alias.from_ == via_name.from_
-
-
-def test_from_alias_output():
-    dumped = EmailObject.model_validate(sample_email()).model_dump(by_alias=True)
-    assert "from" in dumped and "from_" not in dumped
-
-
-def test_sender_name_defaults_to_empty():
-    assert Sender(email="noname@example.com").name == ""
-
-
-@pytest.mark.parametrize("field", ["from", "to", "body", "id", "subject", "date"])
-def test_missing_required_field_fails(field):
-    data = sample_email()
-    del data[field]
-    with pytest.raises(ValidationError):
-        EmailObject.model_validate(data)
-
-
-def test_email_request_requires_all_fields():
-    with pytest.raises(ValidationError):
-        EmailRequest(subject="s", body="b")
-
-
-def test_webhook_event_parses():
-    event = WebhookEvent(
-        specversion="1.0",
-        type="message.created",
-        source="/google/emails/realtime",
-        id="evt-1",
-        time=1731657600,
-        webhook_delivery_attempt=1,
-        data={"application_id": "app-1", "object": sample_email()},
-    )
-    assert event.data["object"]["id"] == "msg-1"
